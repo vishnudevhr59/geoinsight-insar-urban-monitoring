@@ -10,18 +10,66 @@ export type ModuleId =
   | 'mintpy'
   | 'deformation'
   | 'ai-hotspot'
+  | 'geophysical-vv'
+  | 'iirs-level3'
   | 'urban-3d'
   | 'historical'
   | 'reports'
   | 'datasets';
 
+export type SensorMissionId =
+  | 'nisar-l'
+  | 'nisar-s'
+  | 'eos04-c'
+  | 'sentinel1-c';
+
+export type InfrastructureRiskClass = 'Critical' | 'Moderate' | 'Stable';
+export type RiskFilterOption = 'All' | InfrastructureRiskClass;
+export type MintPyStageIndex = 0 | 1 | 2 | 3 | 4 | 5;
+
+export interface SensorMissionPreset {
+  id: SensorMissionId;
+  name: string;
+  shortName: string;
+  agency: string;
+  band: 'L-Band' | 'S-Band' | 'C-Band';
+  frequencyGhz: number;
+  wavelengthCm: number;
+  halfWavelengthFringeCm: number;
+  repeatCycleDays: number;
+  swathWidthKm: number;
+  nominalIncidenceDeg: number;
+  polarization: string;
+  coherenceBonus: number; // relative vegetated/slope coherence retention offset
+  mintpyProcessor: 'isce' | 'hyp3' | 'aria' | 'snap';
+  operationalRole: string;
+}
+
 export interface EpochSample {
   date: string; // YYYY-MM-DD
-  losMm: number; // Line-of-sight cumulative displacement (mm)
+  losMm: number; // APS-corrected Line-of-Sight cumulative displacement (mm)
   verticalMm: number; // Projected vertical cumulative displacement (mm)
-  rawUnwrappedMm: number; // Before tropospheric & ramp correction (mm)
-  atmosphericDelayMm: number; // Estimated tropospheric delay removed (mm)
+  linearTrendLosMm: number; // Pure linear velocity fit in LOS (mm)
+  seasonalLosMm: number; // Pure sinusoidal seasonal oscillation in LOS (mm)
+  modelFitLosMm: number; // Combined linear + seasonal sinusoidal model in LOS (mm)
+  rawUnwrappedMm: number; // Before Atmospheric Phase Screen (APS) removal (mm)
+  atmosphericDelayMm: number; // Estimated APS tropospheric delay removed (mm)
   coherence: number; // 0..1
+  perpendicularBaselineM: number; // B_perp relative to master epoch (m)
+}
+
+export interface InterferogramPair {
+  id: string;
+  date1: string;
+  date2: string;
+  idx1: number;
+  idx2: number;
+  bperp1M: number;
+  bperp2M: number;
+  deltaBperpM: number;
+  temporalBaselineDays: number;
+  meanCoherence: number; // gamma in [0, 1]
+  networkAccepted: boolean;
 }
 
 export interface ObservationPoint {
@@ -30,16 +78,37 @@ export interface ObservationPoint {
   district: string;
   lat: number;
   lng: number;
-  landUse: 'Dense Urban' | 'Industrial' | 'Coastal Fill' | 'Transit Corridor' | 'Residential' | 'Historic Core';
+  landUse:
+    | 'Dense Urban'
+    | 'Industrial'
+    | 'Coastal Fill'
+    | 'Transit Corridor'
+    | 'Residential'
+    | 'Historic Core'
+    | 'Himalayan Slope';
   velocityLosMmYr: number; // mm/yr (negative = away from satellite / subsidence)
   velocityVerticalMmYr: number; // mm/yr (negative = subsidence)
+  velocityUncertaintyMmYr: number; // +-1-sigma velocity uncertainty (mm/yr)
+  elevationResidualM: number; // DEM topographic height error residual delta-z (m)
+  infrastructureRisk: InfrastructureRiskClass;
+  infrastructureAsset: string;
+  primaryMechanism:
+    | 'Groundwater Extraction'
+    | 'Urban Construction & Tunneling Load'
+    | 'Himalayan Slope & Thrust Fault'
+    | 'Coastal Landfill Consolidation'
+    | 'Stable Bedrock Reference';
   cumulativeVerticalMm: number; // total displacement over period (mm)
   cumulativeLosMm: number;
   temporalCoherence: number; // 0..1
   elevationM: number;
   seasonalAmplitudeMm: number;
   accelerationMmYr2: number;
-  anomalyFlag?: 'Accelerating Subsidence' | 'Differential Gradient' | 'Seasonal Rebound' | 'Low Coherence Warning';
+  anomalyFlag?:
+    | 'Accelerating Subsidence'
+    | 'Differential Gradient'
+    | 'Seasonal Rebound'
+    | 'Low Coherence Warning';
   isReferencePoint?: boolean;
   timeSeries: EpochSample[];
 }
@@ -54,7 +123,9 @@ export interface DeformationHotspot {
   maxCumulativeMm: number;
   affectedAreaKm2: number;
   priority: 'Low' | 'Moderate' | 'Elevated' | 'High Priority';
+  infrastructureRisk: InfrastructureRiskClass;
   geophysicalContext: string;
+  correlatedStationIds?: string[];
 }
 
 export interface RegionDataset {
@@ -63,6 +134,7 @@ export interface RegionDataset {
   city: string;
   country: string;
   provenance: DataProvenance;
+  defaultMissionId: SensorMissionId;
   satelliteSource: string;
   orbitTrack: string;
   incidenceAngleDeg: number;
@@ -82,6 +154,7 @@ export interface RegionDataset {
   referencePointId: string;
   points: ObservationPoint[];
   hotspots: DeformationHotspot[];
+  interferograms: InterferogramPair[];
 }
 
 export interface MintPyConfig {
@@ -91,6 +164,7 @@ export interface MintPyConfig {
   coherenceThreshold: number;
   deramp: 'linear' | 'quadratic' | 'no';
   topographicResidual: boolean;
+  processingMode: 'SBAS' | 'PS-InSAR';
 }
 
 export interface MintPyBackendStatus {
@@ -123,11 +197,21 @@ export interface AiHotspotAnalysisResult {
   modelUsed: string;
   provenanceLabel: 'AI-Generated Interpretation';
   sourceDatasetProvenance: string;
+  targetZoneName: string;
+  sensorMissionName: string;
   analysis: {
+    reportReferenceId: string;
+    briefingClassification: string;
     executiveSummary: string;
+    geophysicalCorrelations: {
+      groundwaterExtraction: string;
+      urbanConstructionLoad: string;
+      faultAndSlopeTectonics: string;
+    };
     hotspotFindings: Array<{
       zoneName: string;
       monitoringPriority: string;
+      infrastructureRisk: string;
       velocitySummary: string;
       probableGeophysicalDriver: string;
       explanation: string;
@@ -145,6 +229,11 @@ export interface AiHotspotAnalysisResult {
       level: string;
       rationale: string;
     }>;
+    ndmaActionPlan: {
+      immediateInstrumentation: string[];
+      engineeringAudits: string[];
+      longTermRadarMonitoring: string[];
+    };
     recommendedValidation: string[];
     scientificDisclaimer: string;
   };
@@ -163,20 +252,26 @@ export interface WorkflowStage {
   typicalDuration: string;
 }
 
-export const PROVENANCE_LABELS: Record<DataProvenance, { label: string; short: string; description: string }> = {
+export const PROVENANCE_LABELS: Record<
+  DataProvenance,
+  { label: string; short: string; description: string }
+> = {
   actual_satellite: {
     label: 'Actual Satellite Observations',
     short: 'Satellite Observed',
-    description: 'Direct MintPy-inverted SAR interferometric products executed on connected Python backend.',
+    description:
+      'Direct MintPy-inverted SAR interferometric products executed on connected Python backend.',
   },
   uploaded: {
     label: 'Uploaded Dataset',
     short: 'User Uploaded',
-    description: 'User-provided CSV, GeoJSON, or MintPy-compatible displacement dataset parsed locally.',
+    description:
+      'User-provided CSV, GeoJSON, or MintPy-compatible displacement dataset parsed locally.',
   },
   demonstration: {
     label: 'Demonstration Dataset',
     short: 'Demonstration Data',
-    description: 'Scientifically modelled demonstration dataset reflecting published urban InSAR subsidence patterns (not live MintPy output).',
+    description:
+      'Scientifically modelled demonstration dataset reflecting published urban & Himalayan InSAR subsidence patterns (not live MintPy output).',
   },
 };

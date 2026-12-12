@@ -1,11 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AnimatePresence } from 'motion/react';
 import {
   Activity,
   Box,
   CalendarClock,
+  Compass,
   Cpu,
   Database,
   FileText,
+  FlaskConical,
   GitBranch,
   Globe,
   LayoutDashboard,
@@ -14,26 +17,39 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import {
+  applyMissionGeometryToRegion,
+  getMissionById,
+  SENSOR_MISSION_PRESETS,
+} from './data/missions';
 import { INITIAL_REGIONS } from './data/regions';
 import {
   AiHotspotAnalysisResult,
   MintPyBackendStatus,
   MintPyConfig,
   MintPyRunResult,
+  MintPyStageIndex,
   ModuleId,
   PROVENANCE_LABELS,
   RegionDataset,
+  SensorMissionId,
 } from './types/insar';
+import { applyMintPyStageToRegion } from './utils/iirsLevel3Physics';
 import { DashboardModule } from './components/modules/DashboardModule';
 import { SatelliteMapModule } from './components/modules/SatelliteMapModule';
 import { WorkflowModule } from './components/modules/WorkflowModule';
 import { MintPyCenterModule } from './components/modules/MintPyCenterModule';
 import { DeformationAnalysisModule } from './components/modules/DeformationAnalysisModule';
 import { AiHotspotModule } from './components/modules/AiHotspotModule';
+import { GeophysicalVvModule } from './components/modules/GeophysicalVvModule';
+import { IirsLevel3LabModule } from './components/modules/IirsLevel3LabModule';
 import { Urban3DModule } from './components/modules/Urban3DModule';
 import { HistoricalComparisonModule } from './components/modules/HistoricalComparisonModule';
 import { ReportGeneratorModule } from './components/modules/ReportGeneratorModule';
 import { DatasetManagerModule } from './components/modules/DatasetManagerModule';
+import { OrbitalSplashScreen } from './components/shared/OrbitalSplashScreen';
+import { AiAnalystDrawer } from './components/shared/AiAnalystDrawer';
+import { GeophysicalVvDrawer } from './components/shared/GeophysicalVvDrawer';
 
 const STORAGE_KEY_UPLOADS = 'geoinsight_uploaded_datasets_v1';
 
@@ -43,16 +59,18 @@ const NAV_ITEMS: Array<{
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'dashboard', code: '01', label: 'Main Dashboard', icon: LayoutDashboard },
-  { id: 'map', code: '02', label: 'Interactive Satellite Map', icon: Globe },
-  { id: 'workflow', code: '03', label: 'InSAR Workflow', icon: GitBranch },
-  { id: 'mintpy', code: '04', label: 'MintPy Processing Center', icon: Cpu },
+  { id: 'map', code: '01', label: 'Orbital Map Workbench', icon: Globe },
+  { id: 'dashboard', code: '02', label: 'Mission Dashboard', icon: LayoutDashboard },
+  { id: 'iirs-level3', code: '03', label: 'IIRS-ISRO SAR Lab (L3)', icon: Compass },
+  { id: 'geophysical-vv', code: '04', label: 'Geophysical V&V & Physics', icon: FlaskConical },
   { id: 'deformation', code: '05', label: 'Deformation Analysis', icon: Activity },
-  { id: 'ai-hotspot', code: '06', label: 'AI Hotspot Analysis', icon: Sparkles },
-  { id: 'urban-3d', code: '07', label: '3D Urban Visualization', icon: Box },
-  { id: 'historical', code: '08', label: 'Historical Comparison', icon: CalendarClock },
-  { id: 'reports', code: '09', label: 'Report Generation', icon: FileText },
-  { id: 'datasets', code: '10', label: 'Dataset Management', icon: Database },
+  { id: 'ai-hotspot', code: '06', label: 'ISRO/NDMA AI Briefing', icon: Sparkles },
+  { id: 'mintpy', code: '07', label: 'MintPy Processing Center', icon: Cpu },
+  { id: 'workflow', code: '08', label: 'InSAR Workflow', icon: GitBranch },
+  { id: 'urban-3d', code: '09', label: '3D Urban Visualization', icon: Box },
+  { id: 'historical', code: '10', label: 'Historical Comparison', icon: CalendarClock },
+  { id: 'reports', code: '11', label: 'Report Generation', icon: FileText },
+  { id: 'datasets', code: '12', label: 'Dataset Management', icon: Database },
 ];
 
 const DEFAULT_MINTPY_CONFIG: MintPyConfig = {
@@ -62,6 +80,7 @@ const DEFAULT_MINTPY_CONFIG: MintPyConfig = {
   coherenceThreshold: 0.7,
   deramp: 'linear',
   topographicResidual: true,
+  processingMode: 'SBAS',
 };
 
 const DEFAULT_BACKEND_STATUS: MintPyBackendStatus = {
@@ -74,27 +93,112 @@ const DEFAULT_BACKEND_STATUS: MintPyBackendStatus = {
     'Checking optional Python MintPy backend status. Built-in datasets are clearly labelled Demonstration Data.',
 };
 
+function normalizeUploadedRegion(raw: RegionDataset): RegionDataset {
+  const normalizedPoints = (raw.points ?? []).map((pt) => {
+    const absVel = Math.abs(pt.velocityVerticalMmYr ?? 0);
+    const inferredRisk =
+      pt.infrastructureRisk ??
+      (absVel >= 30 ? 'Critical' : absVel >= 12 ? 'Moderate' : 'Stable');
+    const ts = (pt.timeSeries ?? []).map((ep, idx) => ({
+      ...ep,
+      linearTrendLosMm: ep.linearTrendLosMm ?? ep.losMm,
+      seasonalLosMm: ep.seasonalLosMm ?? 0,
+      modelFitLosMm: ep.modelFitLosMm ?? ep.losMm,
+      perpendicularBaselineM: ep.perpendicularBaselineM ?? Math.round(Math.sin(idx * 0.9) * 85),
+    }));
+    return {
+      ...pt,
+      velocityUncertaintyMmYr: pt.velocityUncertaintyMmYr ?? 1.4,
+      elevationResidualM: pt.elevationResidualM ?? 0.6,
+      infrastructureRisk: inferredRisk,
+      infrastructureAsset: pt.infrastructureAsset ?? `${pt.district} Urban Infrastructure`,
+      primaryMechanism: pt.primaryMechanism ?? 'Groundwater Extraction',
+      timeSeries: ts,
+    };
+  });
+
+  const normalizedHotspots = (raw.hotspots ?? []).map((hs) => ({
+    ...hs,
+    infrastructureRisk:
+      hs.infrastructureRisk ??
+      (Math.abs(hs.maxVelocityMmYr) >= 30
+        ? 'Critical'
+        : Math.abs(hs.maxVelocityMmYr) >= 12
+          ? 'Moderate'
+          : 'Stable'),
+  }));
+
+  const refSeries = normalizedPoints[0]?.timeSeries ?? [];
+  const interferograms =
+    Array.isArray(raw.interferograms) && raw.interferograms.length > 0
+      ? raw.interferograms
+      : refSeries.slice(0, -1).map((ep, idx) => {
+          const nextEp = refSeries[idx + 1];
+          const dDays = Math.max(
+            12,
+            Math.round(
+              (new Date(nextEp.date).getTime() - new Date(ep.date).getTime()) /
+                (1000 * 60 * 60 * 24)
+            )
+          );
+          const meanCoh = Number(((ep.coherence + nextEp.coherence) / 2).toFixed(3));
+          return {
+            id: `IFG-${idx + 1}`,
+            date1: ep.date,
+            date2: nextEp.date,
+            idx1: idx,
+            idx2: idx + 1,
+            bperp1M: ep.perpendicularBaselineM,
+            bperp2M: nextEp.perpendicularBaselineM,
+            deltaBperpM: Number(
+              Math.abs(nextEp.perpendicularBaselineM - ep.perpendicularBaselineM).toFixed(1)
+            ),
+            temporalBaselineDays: dDays,
+            meanCoherence: meanCoh,
+            networkAccepted: meanCoh >= 0.55,
+          };
+        });
+
+  return {
+    ...raw,
+    defaultMissionId: raw.defaultMissionId ?? 'eos04-c',
+    points: normalizedPoints,
+    hotspots: normalizedHotspots,
+    interferograms,
+  };
+}
+
 function loadPersistedUploads(): RegionDataset[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY_UPLOADS);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed) ? parsed.map(normalizeUploadedRegion) : [];
   } catch {
     return [];
   }
 }
 
 export default function App() {
-  const [activeModule, setActiveModule] = useState<ModuleId>('dashboard');
+  const [showSplash, setShowSplash] = useState(true);
+  const [activeModule, setActiveModule] = useState<ModuleId>('map');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
+  const [vvDrawerOpen, setVvDrawerOpen] = useState(false);
 
   const [regions, setRegions] = useState<RegionDataset[]>(() => [
     ...INITIAL_REGIONS,
     ...loadPersistedUploads(),
   ]);
   const [activeRegionId, setActiveRegionId] = useState<string>(INITIAL_REGIONS[0].id);
+  const [activeMissionId, setActiveMissionId] = useState<SensorMissionId>(
+    INITIAL_REGIONS[0].defaultMissionId
+  );
   const [selectedStationId, setSelectedStationId] = useState<string | null>(null);
+  const [selectedBriefingZone, setSelectedBriefingZone] = useState<string>('');
+  const [coherenceMask, setCoherenceMask] = useState<number>(0.55);
+  const [mintpyStage, setMintpyStage] = useState<MintPyStageIndex>(5);
 
   const [mintpyConfig, setMintpyConfig] = useState<MintPyConfig>(DEFAULT_MINTPY_CONFIG);
   const [backendStatus, setBackendStatus] = useState<MintPyBackendStatus>(DEFAULT_BACKEND_STATUS);
@@ -103,9 +207,22 @@ export default function App() {
     Record<string, AiHotspotAnalysisResult>
   >({});
 
-  const activeRegion = useMemo(
+  const rawActiveRegion = useMemo(
     () => regions.find((r) => r.id === activeRegionId) ?? regions[0],
     [regions, activeRegionId]
+  );
+
+  const activeMission = useMemo(() => getMissionById(activeMissionId), [activeMissionId]);
+
+  const missionProjectedRegion = useMemo(
+    () => applyMissionGeometryToRegion(rawActiveRegion, activeMission),
+    [rawActiveRegion, activeMission]
+  );
+
+  // Live MintPy stage-transformed region for Orbital Map & Deformation Time-Series
+  const activeRegion = useMemo(
+    () => applyMintPyStageToRegion(missionProjectedRegion, mintpyStage),
+    [missionProjectedRegion, mintpyStage]
   );
 
   const refreshBackendStatus = useCallback(async () => {
@@ -131,10 +248,22 @@ export default function App() {
     refreshBackendStatus();
   }, [refreshBackendStatus]);
 
-  const handleSelectRegion = useCallback((regionId: string) => {
-    setActiveRegionId(regionId);
-    setSelectedStationId(null);
-    setLastMintPyRun(null);
+  const handleSelectRegion = useCallback(
+    (regionId: string) => {
+      setActiveRegionId(regionId);
+      setSelectedStationId(null);
+      setSelectedBriefingZone('');
+      setLastMintPyRun(null);
+      const target = regions.find((r) => r.id === regionId);
+      if (target?.defaultMissionId) {
+        setActiveMissionId(target.defaultMissionId);
+      }
+    },
+    [regions]
+  );
+
+  const handleSelectMission = useCallback((missionId: SensorMissionId) => {
+    setActiveMissionId(missionId);
   }, []);
 
   const handleSelectStation = useCallback((stationId: string, navigateTo?: ModuleId) => {
@@ -144,26 +273,53 @@ export default function App() {
     }
   }, []);
 
-  const handleSetReferencePoint = useCallback((stationId: string) => {
-    setRegions((prev) =>
-      prev.map((r) =>
-        r.id === activeRegionId
-          ? {
-              ...r,
-              referencePointId: stationId,
-              points: r.points.map((pt) => ({
-                ...pt,
-                isReferencePoint: pt.id === stationId,
-              })),
-            }
-          : r
-      )
-    );
-  }, [activeRegionId]);
+  const handleLaunchZoneBriefing = useCallback(
+    (zoneName: string, stationId?: string, navigateTo: ModuleId = 'ai-hotspot') => {
+      setSelectedBriefingZone(zoneName);
+      if (stationId) {
+        setSelectedStationId(stationId);
+      }
+      setActiveModule(navigateTo);
+    },
+    []
+  );
+
+  const handleOpenAiDrawer = useCallback((zoneName?: string, stationId?: string) => {
+    if (zoneName) setSelectedBriefingZone(zoneName);
+    if (stationId) setSelectedStationId(stationId);
+    setVvDrawerOpen(false);
+    setAiDrawerOpen(true);
+  }, []);
+
+  const handleOpenVvDrawer = useCallback(() => {
+    setAiDrawerOpen(false);
+    setVvDrawerOpen(true);
+  }, []);
+
+  const handleSetReferencePoint = useCallback(
+    (stationId: string) => {
+      setRegions((prev) =>
+        prev.map((r) =>
+          r.id === activeRegionId
+            ? {
+                ...r,
+                referencePointId: stationId,
+                points: r.points.map((pt) => ({
+                  ...pt,
+                  isReferencePoint: pt.id === stationId,
+                })),
+              }
+            : r
+        )
+      );
+    },
+    [activeRegionId]
+  );
 
   const handleUploadDataset = useCallback((dataset: RegionDataset) => {
+    const normalized = normalizeUploadedRegion(dataset);
     setRegions((prev) => {
-      const next = [...prev, dataset];
+      const next = [...prev, normalized];
       const uploadsOnly = next.filter((item) => item.provenance === 'uploaded');
       try {
         localStorage.setItem(STORAGE_KEY_UPLOADS, JSON.stringify(uploadsOnly));
@@ -172,8 +328,10 @@ export default function App() {
       }
       return next;
     });
-    setActiveRegionId(dataset.id);
+    setActiveRegionId(normalized.id);
+    setActiveMissionId(normalized.defaultMissionId);
     setSelectedStationId(null);
+    setSelectedBriefingZone('');
     setLastMintPyRun(null);
   }, []);
 
@@ -191,7 +349,9 @@ export default function App() {
       });
       if (activeRegionId === regionId) {
         setActiveRegionId(INITIAL_REGIONS[0].id);
+        setActiveMissionId(INITIAL_REGIONS[0].defaultMissionId);
         setSelectedStationId(null);
+        setSelectedBriefingZone('');
       }
     },
     [activeRegionId]
@@ -211,16 +371,66 @@ export default function App() {
     setMobileNavOpen(false);
   };
 
+  const isMapFullBleed = activeModule === 'map';
+
   return (
-    <div className="min-h-screen bg-[#060B14] text-slate-100 flex">
+    <div className="min-h-screen bg-[#060A12] text-slate-100 flex">
+      {/* Cinematic Auto-Boot & Replayable Orbital SAR Splash Screen (Preserved) */}
+      <AnimatePresence>
+        {showSplash && (
+          <OrbitalSplashScreen
+            backendStatus={backendStatus}
+            onEnterWorkbench={() => setShowSplash(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Slide-Over ISRO / NDMA AI Deformation Analyst Drawer */}
+      <AiAnalystDrawer
+        isOpen={aiDrawerOpen}
+        onClose={() => setAiDrawerOpen(false)}
+        region={missionProjectedRegion}
+        activeMission={activeMission}
+        selectedZoneName={selectedBriefingZone}
+        onSelectZoneName={setSelectedBriefingZone}
+        cachedResult={aiResultsByRegion[activeRegion.id] ?? null}
+        onAnalysisComplete={handleAiComplete}
+        onOpenFullBriefing={setActiveModule}
+      />
+
+      {/* Slide-Over Geophysical V&V & SAR Physics Drawer */}
+      <GeophysicalVvDrawer
+        isOpen={vvDrawerOpen}
+        onClose={() => setVvDrawerOpen(false)}
+        region={missionProjectedRegion}
+        activeMission={activeMission}
+        selectedStationId={selectedStationId}
+        coherenceMask={coherenceMask}
+        onChangeCoherenceMask={setCoherenceMask}
+        onSelectMission={handleSelectMission}
+        onSelectRegion={handleSelectRegion}
+        onSelectStation={handleSelectStation}
+        onOpenFullTab={setActiveModule}
+      />
+
       {/* Desktop Persistent Sidebar */}
       <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 border-r border-[#162338] bg-[#070D19] z-30">
-        <div className="flex h-16 items-center gap-2.5 px-5 border-b border-[#162338]">
+        <button
+          type="button"
+          onClick={() => setShowSplash(true)}
+          title="Replay Orbital SAR Mission Intro"
+          className="flex h-16 w-full items-center gap-2.5 px-5 border-b border-[#162338] text-left transition-colors hover:bg-[#0D182C] cursor-pointer"
+        >
           <Orbit className="h-5 w-5 text-cyan-400 shrink-0" />
-          <span className="font-display text-sm font-bold tracking-tight text-slate-50 whitespace-nowrap">
-            GEOINSIGHT AI
-          </span>
-        </div>
+          <div className="min-w-0">
+            <div className="font-display text-sm font-bold tracking-tight text-slate-50 whitespace-nowrap">
+              GEOINSIGHT AI
+            </div>
+            <div className="font-mono text-[10px] text-cyan-400/90 whitespace-nowrap">
+              EOS-04 · NISAR · Replay Intro
+            </div>
+          </div>
+        </button>
 
         <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1" aria-label="Platform modules">
           {NAV_ITEMS.map((item) => {
@@ -261,7 +471,9 @@ export default function App() {
           >
             {PROVENANCE_LABELS[activeRegion.provenance].label}
           </div>
-          <div className="text-slate-500">MintPy SBAS Foundation</div>
+          <div className="font-mono text-slate-500">
+            {activeMission.shortName} · MintPy Stage {mintpyStage + 1}/6
+          </div>
         </div>
       </aside>
 
@@ -275,10 +487,17 @@ export default function App() {
           />
           <aside className="relative flex w-72 max-w-[85vw] flex-col bg-[#070D19] border-r border-[#162338] z-10">
             <div className="flex h-16 items-center justify-between px-5 border-b border-[#162338]">
-              <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileNavOpen(false);
+                  setShowSplash(true);
+                }}
+                className="flex items-center gap-2.5 cursor-pointer"
+              >
                 <Orbit className="h-5 w-5 text-cyan-400" />
                 <span className="font-display text-sm font-bold text-slate-50">GEOINSIGHT AI</span>
-              </div>
+              </button>
               <button
                 type="button"
                 onClick={() => setMobileNavOpen(false)}
@@ -316,15 +535,25 @@ export default function App() {
       {/* Main Workspace Column */}
       <div className="flex flex-1 flex-col lg:pl-64 min-w-0">
         {/* Clean Contextual Top Bar */}
-        <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-4 border-b border-[#162338] bg-[#060B14]/95 px-4 sm:px-6 lg:px-8">
+        <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-3 border-b border-[#162338] bg-[#060A12]/95 px-4 sm:px-6">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileNavOpen(true)}
               aria-label="Open navigation menu"
-              className="lg:hidden rounded-md border border-[#1E2E48] p-2 text-slate-300 hover:border-cyan-400 cursor-pointer"
+              className="lg:hidden rounded-md border border-[#1E2E48] p-1.5 text-slate-300 hover:border-cyan-400 cursor-pointer"
             >
               <Menu className="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowSplash(true)}
+              title="Replay Orbital SAR Splash Screen"
+              className="lg:hidden inline-flex items-center gap-1.5 font-display text-xs font-bold text-cyan-300 cursor-pointer whitespace-nowrap"
+            >
+              <Orbit className="h-4 w-4 text-cyan-400" />
+              GEOINSIGHT
             </button>
 
             <div className="flex items-center gap-2 text-xs min-w-0">
@@ -334,19 +563,32 @@ export default function App() {
               <span className="font-display text-sm font-semibold text-slate-100 truncate">
                 {activeNavMeta.label}
               </span>
-              <span className="text-slate-600 hidden md:inline" aria-hidden="true">/</span>
-              <span className="font-mono text-xs text-slate-400 hidden md:inline truncate">
-                {activeRegion.city} · {PROVENANCE_LABELS[activeRegion.provenance].short}
+              <span className="text-slate-600 hidden xl:inline" aria-hidden="true">/</span>
+              <span className="font-mono text-xs text-slate-400 hidden xl:inline truncate">
+                {activeRegion.city} · {activeMission.band} (λ={activeMission.wavelengthCm}cm)
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            <select
+              aria-label="Select SAR sensor mission"
+              value={activeMissionId}
+              onChange={(e) => handleSelectMission(e.target.value as SensorMissionId)}
+              className="hidden md:block max-w-[165px] truncate rounded-lg border border-[#243959] bg-[#0A1322] px-2.5 py-1.5 font-mono text-xs text-cyan-200 focus:border-cyan-400 focus:outline-none cursor-pointer"
+            >
+              {SENSOR_MISSION_PRESETS.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.shortName} ({m.band})
+                </option>
+              ))}
+            </select>
+
             <select
               aria-label="Select study region"
               value={activeRegion.id}
               onChange={(e) => handleSelectRegion(e.target.value)}
-              className="max-w-[180px] sm:max-w-[230px] truncate rounded-lg border border-[#243959] bg-[#0A1322] px-3 py-1.5 text-xs font-medium text-slate-100 focus:border-cyan-400 focus:outline-none cursor-pointer"
+              className="max-w-[155px] sm:max-w-[200px] truncate rounded-lg border border-[#243959] bg-[#0A1322] px-2.5 py-1.5 text-xs font-medium text-slate-100 focus:border-cyan-400 focus:outline-none cursor-pointer"
             >
               {regions.map((r) => (
                 <option key={r.id} value={r.id}>
@@ -357,46 +599,102 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setActiveModule('reports')}
-              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-cyan-400 whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={handleOpenVvDrawer}
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/45 bg-emerald-500/12 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition-colors hover:bg-emerald-500/22 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Export Report
+              <FlaskConical className="h-3.5 w-3.5 text-emerald-400" />
+              V&amp;V Physics
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleOpenAiDrawer()}
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg bg-cyan-400 px-3 py-1.5 text-xs font-bold text-slate-950 transition-colors hover:bg-cyan-300 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              AI Analyst
             </button>
           </div>
         </header>
 
         {/* Active Module Viewport */}
-        <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8 max-w-[1440px] w-full mx-auto">
-          {activeModule === 'dashboard' && (
-            <DashboardModule
-              region={activeRegion}
-              backendStatus={backendStatus}
-              onNavigate={setActiveModule}
-              onSelectStation={handleSelectStation}
-            />
-          )}
-
+        <main
+          className={
+            isMapFullBleed
+              ? 'flex-1 p-3 w-full'
+              : 'flex-1 px-4 py-6 sm:px-6 lg:px-8 max-w-[1440px] w-full mx-auto'
+          }
+        >
           {activeModule === 'map' && (
             <SatelliteMapModule
               regions={regions}
               activeRegion={activeRegion}
+              activeMission={activeMission}
               selectedStationId={selectedStationId}
+              coherenceMask={coherenceMask}
+              mintpyStage={mintpyStage}
               onSelectRegion={handleSelectRegion}
               onSelectStation={handleSelectStation}
               onSetReferencePoint={handleSetReferencePoint}
+              onChangeMintPyStage={setMintpyStage}
+              onOpenAiDrawer={handleOpenAiDrawer}
+              onOpenVvDrawer={handleOpenVvDrawer}
+              onOpenLevel3Lab={() => setActiveModule('iirs-level3')}
             />
           )}
 
-          {activeModule === 'workflow' && <WorkflowModule region={activeRegion} />}
+          {activeModule === 'dashboard' && (
+            <DashboardModule
+              regions={regions}
+              region={missionProjectedRegion}
+              activeMission={activeMission}
+              backendStatus={backendStatus}
+              onSelectRegion={handleSelectRegion}
+              onSelectMission={handleSelectMission}
+              onNavigate={setActiveModule}
+              onSelectStation={handleSelectStation}
+              onLaunchZoneBriefing={handleLaunchZoneBriefing}
+            />
+          )}
+
+          {activeModule === 'iirs-level3' && (
+            <IirsLevel3LabModule
+              baseRegion={missionProjectedRegion}
+              activeMission={activeMission}
+              selectedStationId={selectedStationId}
+              mintpyStage={mintpyStage}
+              onChangeMintPyStage={setMintpyStage}
+              onSelectRegion={handleSelectRegion}
+              onSelectStation={handleSelectStation}
+              onNavigate={setActiveModule}
+            />
+          )}
+
+          {activeModule === 'geophysical-vv' && (
+            <GeophysicalVvModule
+              region={missionProjectedRegion}
+              activeMission={activeMission}
+              selectedStationId={selectedStationId}
+              coherenceMask={coherenceMask}
+              onChangeCoherenceMask={setCoherenceMask}
+              onSelectMission={handleSelectMission}
+              onSelectRegion={handleSelectRegion}
+              onSelectStation={handleSelectStation}
+            />
+          )}
+
+          {activeModule === 'workflow' && <WorkflowModule region={missionProjectedRegion} />}
 
           {activeModule === 'mintpy' && (
             <MintPyCenterModule
               regions={regions}
-              activeRegion={activeRegion}
+              activeRegion={missionProjectedRegion}
+              activeMission={activeMission}
               backendStatus={backendStatus}
               mintpyConfig={mintpyConfig}
               lastRun={lastMintPyRun}
               onSelectRegion={handleSelectRegion}
+              onSelectMission={handleSelectMission}
               onUpdateConfig={setMintpyConfig}
               onSetReferencePoint={handleSetReferencePoint}
               onRunComplete={setLastMintPyRun}
@@ -408,25 +706,33 @@ export default function App() {
           {activeModule === 'deformation' && (
             <DeformationAnalysisModule
               region={activeRegion}
+              activeMission={activeMission}
+              mintpyConfig={mintpyConfig}
               selectedStationId={selectedStationId}
+              onSelectStation={handleSelectStation}
+              onLaunchZoneBriefing={handleLaunchZoneBriefing}
             />
           )}
 
           {activeModule === 'ai-hotspot' && (
             <AiHotspotModule
-              region={activeRegion}
+              region={missionProjectedRegion}
+              activeMission={activeMission}
+              selectedZoneName={selectedBriefingZone}
+              onSelectZoneName={setSelectedBriefingZone}
               cachedResult={aiResultsByRegion[activeRegion.id] ?? null}
               onAnalysisComplete={handleAiComplete}
             />
           )}
 
-          {activeModule === 'urban-3d' && <Urban3DModule region={activeRegion} />}
+          {activeModule === 'urban-3d' && <Urban3DModule region={missionProjectedRegion} />}
 
-          {activeModule === 'historical' && <HistoricalComparisonModule region={activeRegion} />}
+          {activeModule === 'historical' && <HistoricalComparisonModule region={missionProjectedRegion} />}
 
           {activeModule === 'reports' && (
             <ReportGeneratorModule
-              region={activeRegion}
+              region={missionProjectedRegion}
+              activeMission={activeMission}
               mintpyConfig={mintpyConfig}
               backendStatus={backendStatus}
               aiResult={aiResultsByRegion[activeRegion.id] ?? null}

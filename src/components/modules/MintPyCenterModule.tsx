@@ -10,6 +10,7 @@ import {
   Server,
   Terminal,
 } from 'lucide-react';
+import { SENSOR_MISSION_PRESETS } from '../../data/missions';
 import { ASSET_IMAGES } from '../../data/regions';
 import {
   MintPyBackendStatus,
@@ -17,16 +18,20 @@ import {
   MintPyRunResult,
   PROVENANCE_LABELS,
   RegionDataset,
+  SensorMissionId,
+  SensorMissionPreset,
 } from '../../types/insar';
 import { parseUploadedMintPyFile } from '../../utils/mintpyParser';
 
 interface MintPyCenterModuleProps {
   regions: RegionDataset[];
   activeRegion: RegionDataset;
+  activeMission: SensorMissionPreset;
   backendStatus: MintPyBackendStatus;
   mintpyConfig: MintPyConfig;
   lastRun: MintPyRunResult | null;
   onSelectRegion: (regionId: string) => void;
+  onSelectMission: (missionId: SensorMissionId) => void;
   onUpdateConfig: (next: MintPyConfig) => void;
   onSetReferencePoint: (stationId: string) => void;
   onRunComplete: (result: MintPyRunResult) => void;
@@ -37,10 +42,12 @@ interface MintPyCenterModuleProps {
 export const MintPyCenterModule: React.FC<MintPyCenterModuleProps> = ({
   regions,
   activeRegion,
+  activeMission,
   backendStatus,
   mintpyConfig,
   lastRun,
   onSelectRegion,
+  onSelectMission,
   onUpdateConfig,
   onSetReferencePoint,
   onRunComplete,
@@ -63,9 +70,10 @@ export const MintPyCenterModule: React.FC<MintPyCenterModuleProps> = ({
   const liveCfgPreview = useMemo(() => {
     if (lastRun?.cfgText) return lastRun.cfgText;
     return [
-      `# MintPy smallbaselineApp.cfg (Configuration Preview)`,
+      `# MintPy smallbaselineApp.cfg (GEOINSIGHT AI — ISRO/NISAR Workbench)`,
       `# Target Region: ${activeRegion.name}`,
-      `mintpy.load.processor                 = hyp3`,
+      `# Sensor Mission: ${activeMission.name} (λ = ${activeMission.wavelengthCm} cm) | Mode: ${mintpyConfig.processingMode}`,
+      `mintpy.load.processor                 = ${activeMission.mintpyProcessor}`,
       `mintpy.network.coherenceBased         = yes`,
       `mintpy.network.minCoherence           = ${mintpyConfig.coherenceThreshold.toFixed(2)}`,
       `mintpy.reference.lalo                 = ${refPoint?.lat.toFixed(4) ?? '0.0000'}, ${refPoint?.lng.toFixed(4) ?? '0.0000'}`,
@@ -78,7 +86,7 @@ export const MintPyCenterModule: React.FC<MintPyCenterModuleProps> = ({
       `mintpy.velocity.startDate             = auto`,
       `mintpy.velocity.endDate               = auto`,
     ].join('\n');
-  }, [activeRegion.name, lastRun?.cfgText, mintpyConfig, refPoint]);
+  }, [activeRegion.name, activeMission, lastRun?.cfgText, mintpyConfig, refPoint]);
 
   const handleRunPipeline = async () => {
     setRunning(true);
@@ -90,6 +98,9 @@ export const MintPyCenterModule: React.FC<MintPyCenterModuleProps> = ({
           regionId: activeRegion.id,
           regionName: activeRegion.name,
           datasetName: activeRegion.fileName,
+          sensorMissionName: activeMission.name,
+          mintpyProcessor: activeMission.mintpyProcessor,
+          wavelengthCm: activeMission.wavelengthCm,
           referencePoint: {
             id: refPoint?.id ?? 'REF',
             lat: refPoint?.lat ?? activeRegion.center[0],
@@ -165,7 +176,7 @@ export const MintPyCenterModule: React.FC<MintPyCenterModuleProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${activeRegion.id}_smallbaselineApp.cfg`;
+    a.download = `${activeRegion.id}_${activeMission.id}_smallbaselineApp.cfg`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -190,7 +201,9 @@ export const MintPyCenterModule: React.FC<MintPyCenterModuleProps> = ({
               <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
                 <span
                   className={
-                    backendStatus.mode === 'live_mintpy' ? 'text-emerald-400 font-semibold' : 'text-amber-300 font-semibold'
+                    backendStatus.mode === 'live_mintpy'
+                      ? 'text-emerald-400 font-semibold'
+                      : 'text-amber-300 font-semibold'
                   }
                 >
                   {backendStatus.mode === 'live_mintpy'
@@ -198,7 +211,9 @@ export const MintPyCenterModule: React.FC<MintPyCenterModuleProps> = ({
                     : 'DEMONSTRATION MODE — PYTHON MINTPY BACKEND NOT CONNECTED'}
                 </span>
                 <span className="text-slate-600">·</span>
-                <span className="text-slate-400">Integration Bridge: /backend/mintpy_server.py (FastAPI + MintPy + Rasterio + GDAL)</span>
+                <span className="text-slate-400">
+                  Processor: {activeMission.mintpyProcessor.toUpperCase()} · {activeMission.name}
+                </span>
               </div>
               <p className="mt-1 text-xs text-slate-300 leading-relaxed">
                 {backendStatus.message}
@@ -233,11 +248,52 @@ export const MintPyCenterModule: React.FC<MintPyCenterModuleProps> = ({
         <div className="rounded-xl border border-[#192840] bg-[#0A1322] p-6 space-y-5 xl:col-span-5">
           <div className="border-b border-[#162338] pb-3">
             <h2 className="font-display text-base font-semibold text-slate-100">
-              MintPy Processing Parameters
+              PS-InSAR / SBAS MintPy Workbench
             </h2>
             <p className="mt-0.5 text-xs text-slate-400">
-              Configure <code className="text-cyan-300">smallbaselineApp.py</code> inversion, tropospheric delay, and reference point settings.
+              Configure SAR sensor payload, APS tropospheric correction, and <code className="text-cyan-300">smallbaselineApp.py</code> inversion.
             </p>
+          </div>
+
+          {/* Sensor Mission & Processing Mode */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <label htmlFor="mintpy-sensor" className="block text-xs font-medium text-slate-300">
+                SAR Sensor Mission
+              </label>
+              <select
+                id="mintpy-sensor"
+                value={activeMission.id}
+                onChange={(e) => onSelectMission(e.target.value as SensorMissionId)}
+                className="w-full rounded-lg border border-[#243959] bg-[#060B14] px-3 py-2 text-xs text-cyan-200 focus:border-cyan-400 focus:outline-none cursor-pointer"
+              >
+                {SENSOR_MISSION_PRESETS.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.shortName} ({m.band}, {m.wavelengthCm} cm)
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="mintpy-mode" className="block text-xs font-medium text-slate-300">
+                Interferometric Mode
+              </label>
+              <select
+                id="mintpy-mode"
+                value={mintpyConfig.processingMode}
+                onChange={(e) =>
+                  onUpdateConfig({
+                    ...mintpyConfig,
+                    processingMode: e.target.value as MintPyConfig['processingMode'],
+                  })
+                }
+                className="w-full rounded-lg border border-[#243959] bg-[#060B14] px-3 py-2 text-xs text-slate-100 focus:border-cyan-400 focus:outline-none cursor-pointer"
+              >
+                <option value="SBAS">SBAS (Small Baseline Subset)</option>
+                <option value="PS-InSAR">PS-InSAR (Persistent Scatterer)</option>
+              </select>
+            </div>
           </div>
 
           {/* Dataset Selector */}
@@ -262,7 +318,7 @@ export const MintPyCenterModule: React.FC<MintPyCenterModuleProps> = ({
           {/* Reference Point Selector */}
           <div className="space-y-1.5">
             <label htmlFor="mintpy-ref-point" className="block text-xs font-medium text-slate-300">
-              Stable Reference Point (<code className="text-slate-400">mintpy.reference.lalo</code>)
+              Bedrock Reference Point (<code className="text-slate-400">mintpy.reference.lalo</code>)
             </label>
             <select
               id="mintpy-ref-point"
@@ -278,10 +334,10 @@ export const MintPyCenterModule: React.FC<MintPyCenterModuleProps> = ({
             </select>
           </div>
 
-          {/* Tropospheric Delay Correction */}
+          {/* Tropospheric APS Correction */}
           <div className="space-y-1.5">
             <label htmlFor="mintpy-tropo" className="block text-xs font-medium text-slate-300">
-              Atmospheric / Tropospheric Correction
+              Atmospheric Phase Screen (APS) Correction
             </label>
             <select
               id="mintpy-tropo"
@@ -301,11 +357,10 @@ export const MintPyCenterModule: React.FC<MintPyCenterModuleProps> = ({
             </select>
           </div>
 
-          {/* Network Inversion Weighting & Unwrapping Correction */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
               <label htmlFor="mintpy-weight" className="block text-xs font-medium text-slate-300">
-                SBAS Inversion Weight
+                Network Inversion Weight
               </label>
               <select
                 id="mintpy-weight"
@@ -348,7 +403,6 @@ export const MintPyCenterModule: React.FC<MintPyCenterModuleProps> = ({
             </div>
           </div>
 
-          {/* Temporal Coherence Threshold Slider */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-xs">
               <label htmlFor="mintpy-coherence" className="font-medium text-slate-300">
@@ -372,7 +426,6 @@ export const MintPyCenterModule: React.FC<MintPyCenterModuleProps> = ({
             />
           </div>
 
-          {/* Deramp & Topographic Residual */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 items-center">
             <div className="space-y-1.5">
               <label htmlFor="mintpy-deramp" className="block text-xs font-medium text-slate-300">
@@ -404,11 +457,10 @@ export const MintPyCenterModule: React.FC<MintPyCenterModuleProps> = ({
                 }
                 className="h-4 w-4 rounded border-[#243959] accent-cyan-400 cursor-pointer"
               />
-              Correct DEM Topographic Residual
+              Estimate DEM Elevation Residual (Δz)
             </label>
           </div>
 
-          {/* Upload Supported MintPy Products */}
           <div className="rounded-lg border border-dashed border-[#263C5E] bg-[#070E1A] p-4 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="text-xs font-medium text-slate-200">
@@ -446,7 +498,6 @@ export const MintPyCenterModule: React.FC<MintPyCenterModuleProps> = ({
             )}
           </div>
 
-          {/* Execute Run CTA */}
           <button
             type="button"
             onClick={handleRunPipeline}
@@ -464,17 +515,16 @@ export const MintPyCenterModule: React.FC<MintPyCenterModuleProps> = ({
 
         {/* Right 7 Cols: Interferogram Visual + Processing Logs + Config Preview */}
         <div className="space-y-6 xl:col-span-7">
-          {/* Wrapped Interferogram Reference & Inversion Stats */}
           <div className="grid grid-cols-1 gap-4 md:grid-cols-12 rounded-xl border border-[#192840] bg-[#0A1322] overflow-hidden">
             <div className="relative md:col-span-5 min-h-[190px] bg-[#060B14]">
               <img
                 src={ASSET_IMAGES.interferogram}
-                alt="Illustrative wrapped InSAR interferogram phase fringe contours over urban basin"
+                alt="Illustrative wrapped InSAR interferogram phase fringe contours"
                 referrerPolicy="no-referrer"
                 className="h-full w-full object-cover"
               />
               <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#060B14]/90 to-transparent p-3 font-mono text-[11px] text-slate-200">
-                Wrapped Phase Fringe Reference (1 cycle = 2.77 cm LOS)
+                1 Fringe = {activeMission.halfWavelengthFringeCm} cm LOS ({activeMission.band})
               </div>
             </div>
 
@@ -485,7 +535,7 @@ export const MintPyCenterModule: React.FC<MintPyCenterModuleProps> = ({
                     ? lastRun.executedByMintPy
                       ? `Live MintPy Run · ${lastRun.runId}`
                       : `Demonstration Trace · ${lastRun.runId}`
-                    : 'Ready to Run · Standby'}
+                    : `Ready · ${activeMission.shortName} (${mintpyConfig.processingMode})`}
                 </div>
                 <h3 className="mt-1 font-display text-base font-semibold text-slate-100">
                   Velocity Estimation &amp; Inversion Diagnostics
@@ -508,20 +558,19 @@ export const MintPyCenterModule: React.FC<MintPyCenterModuleProps> = ({
                 <div>
                   <div className="text-slate-400">Est. Velocity Uncertainty</div>
                   <div className="mt-0.5 font-mono text-cyan-300 tabular-nums">
-                    ±{(lastRun?.metrics?.estimatedVelocityUncertaintyMmYr ?? (1.15 + (1 - mintpyConfig.coherenceThreshold) * 2.4)).toFixed(2)} mm/yr
+                    ±{(lastRun?.metrics?.estimatedVelocityUncertaintyMmYr ?? (1.05 + (1 - mintpyConfig.coherenceThreshold) * 2.2)).toFixed(2)} mm/yr
                   </div>
                 </div>
                 <div>
-                  <div className="text-slate-400">Execution Provenance</div>
+                  <div className="text-slate-400">Sensor / Processor</div>
                   <div className="mt-0.5 font-mono text-amber-300">
-                    {lastRun?.executedByMintPy ? 'Executed by MintPy' : 'Demonstration Mode'}
+                    {activeMission.band} / {activeMission.mintpyProcessor}
                   </div>
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Processing Logs Console */}
           <div className="rounded-xl border border-[#192840] bg-[#0A1322] p-5">
             <div className="flex items-center justify-between border-b border-[#162338] pb-3 mb-3">
               <div className="flex items-center gap-2">
@@ -555,13 +604,12 @@ export const MintPyCenterModule: React.FC<MintPyCenterModuleProps> = ({
                 ))
               ) : (
                 <div className="text-slate-500">
-                  Click &quot;Run Pipeline&quot; to validate your MintPy configuration and view step-by-step inversion logs.
+                  Click &quot;Run Pipeline&quot; to validate your {activeMission.shortName} MintPy configuration and view step-by-step inversion logs.
                 </div>
               )}
             </div>
           </div>
 
-          {/* Generated smallbaselineApp.cfg */}
           <div className="rounded-xl border border-[#192840] bg-[#0A1322] p-5">
             <div className="flex items-center justify-between pb-3 mb-3 border-b border-[#162338]">
               <h3 className="font-display text-sm font-semibold text-slate-100">

@@ -1,6 +1,7 @@
 import {
-  DeformationHotspot,
   EpochSample,
+  InfrastructureRiskClass,
+  InterferogramPair,
   ObservationPoint,
   RegionDataset,
   WorkflowStage,
@@ -12,18 +13,83 @@ export const ASSET_IMAGES = {
   interferogram: '/src/assets/images/mintpy_interferogram_preview_1797050774174.jpg',
 };
 
-// Deterministic pseudo-random generator for reproducible scientific demonstration curves
+// Deterministic pseudo-random generator for reproducible geophysical curves
 function seededNoise(seed: number): number {
   const x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
   return (x - Math.floor(x)) * 2 - 1;
 }
 
-const EPOCH_DATES: string[] = [
+export const EPOCH_DATES: string[] = [
   '2022-02-14', '2022-04-15', '2022-06-14', '2022-08-13', '2022-10-12', '2022-12-11',
   '2023-02-09', '2023-04-10', '2023-06-09', '2023-08-08', '2023-10-07', '2023-12-06',
   '2024-02-04', '2024-04-04', '2024-06-03', '2024-08-02', '2024-10-01', '2024-11-30',
   '2025-01-29', '2025-03-30', '2025-05-29', '2025-07-28', '2025-09-26', '2025-11-25',
 ];
+
+function computeEpochBaselines(regionSalt: number): number[] {
+  return EPOCH_DATES.map((_, idx) => {
+    if (idx === 0) return 0;
+    const raw =
+      Math.sin(idx * 0.72 + regionSalt * 1.4) * 95 +
+      seededNoise(regionSalt * 83 + idx * 17) * 48;
+    return Number(raw.toFixed(1));
+  });
+}
+
+export function buildInterferogramNetwork(
+  regionSalt: number,
+  baseCoherence: number
+): InterferogramPair[] {
+  const bperps = computeEpochBaselines(regionSalt);
+  const pairs: InterferogramPair[] = [];
+  let count = 1;
+
+  for (let i = 0; i < EPOCH_DATES.length; i++) {
+    // Connect each epoch to nearest 1, 2, and 3 sequential acquisitions (classic SBAS redundant chain)
+    for (let step = 1; step <= 3; step++) {
+      const j = i + step;
+      if (j >= EPOCH_DATES.length) continue;
+      // Skip a subset of step-3 long pairs to keep realistic network topology
+      if (step === 3 && (i + regionSalt) % 2 === 1) continue;
+
+      const t1 = new Date(EPOCH_DATES[i]).getTime();
+      const t2 = new Date(EPOCH_DATES[j]).getTime();
+      const dtDays = Math.round((t2 - t1) / (24 * 3600 * 1000));
+      const dBperp = Math.abs(bperps[j] - bperps[i]);
+
+      // Exponential temporal + spatial baseline decorrelation model
+      const temporalDecorr = Math.exp(-dtDays / 420);
+      const spatialDecorr = Math.max(0.45, 1 - dBperp / 420);
+      const monsoonDip =
+        EPOCH_DATES[j].slice(5, 7) === '08' || EPOCH_DATES[j].slice(5, 7) === '07' ? -0.06 : 0;
+      const coh = Math.max(
+        0.38,
+        Math.min(
+          0.97,
+          baseCoherence * temporalDecorr * spatialDecorr +
+            monsoonDip +
+            seededNoise(regionSalt * 53 + count * 11) * 0.045
+        )
+      );
+
+      pairs.push({
+        id: `IFG-${String(count).padStart(3, '0')}`,
+        date1: EPOCH_DATES[i],
+        date2: EPOCH_DATES[j],
+        idx1: i,
+        idx2: j,
+        bperp1M: bperps[i],
+        bperp2M: bperps[j],
+        deltaBperpM: Number(dBperp.toFixed(1)),
+        temporalBaselineDays: dtDays,
+        meanCoherence: Number(coh.toFixed(3)),
+        networkAccepted: coh >= 0.55 && dBperp <= 195,
+      });
+      count++;
+    }
+  }
+  return pairs;
+}
 
 function buildTimeSeries(
   seedOffset: number,
@@ -31,38 +97,49 @@ function buildTimeSeries(
   incidenceAngleDeg: number,
   seasonalAmplitudeMm: number,
   accelerationMmYr2: number,
-  baseCoherence: number
+  baseCoherence: number,
+  bperps: number[]
 ): EpochSample[] {
   const cosInc = Math.cos((incidenceAngleDeg * Math.PI) / 180);
   const startTime = new Date(EPOCH_DATES[0]).getTime();
+  const phaseShift = 0.85 + (seedOffset % 5) * 0.12; // Indian monsoon wet/dry aquifer cycle
 
   return EPOCH_DATES.map((date, idx) => {
     const years = (new Date(date).getTime() - startTime) / (365.25 * 24 * 3600 * 1000);
-    const seasonal =
-      idx === 0 ? 0 : seasonalAmplitudeMm * Math.sin(2 * Math.PI * years + seedOffset * 0.4);
-    const noise = idx === 0 ? 0 : seededNoise(seedOffset * 37 + idx * 13) * 1.8;
-    const vertical =
-      idx === 0
-        ? 0
-        : velocityVerticalMmYr * years + 0.5 * accelerationMmYr2 * years * years + seasonal + noise;
+    const linearVertical = idx === 0 ? 0 : velocityVerticalMmYr * years;
+    const seasonalVertical =
+      idx === 0 ? 0 : seasonalAmplitudeMm * Math.sin(2 * Math.PI * years + phaseShift);
+    const accelTerm = idx === 0 ? 0 : 0.5 * accelerationMmYr2 * years * years;
+    const noise = idx === 0 ? 0 : seededNoise(seedOffset * 37 + idx * 13) * 1.45;
+
+    const vertical = linearVertical + accelTerm + seasonalVertical + noise;
     const los = vertical * cosInc;
+    const linearLos = linearVertical * cosInc;
+    const seasonalLos = seasonalVertical * cosInc;
+    const modelFitLos = (linearVertical + seasonalVertical) * cosInc;
+
+    // Monsoon tropospheric water-vapor APS signal (up to +-9 mm before PyAPS ERA5 removal)
     const atmDelay =
       idx === 0
         ? 0
-        : (Math.sin(2 * Math.PI * years + 1.1) * 5.2 + seededNoise(seedOffset * 19 + idx * 7) * 3.4);
+        : Math.sin(2 * Math.PI * years + 1.3) * 6.4 + seededNoise(seedOffset * 19 + idx * 7) * 3.1;
     const rawUnwrapped = los + atmDelay;
     const coh = Math.max(
-      0.42,
-      Math.min(0.99, baseCoherence - years * 0.015 + seededNoise(seedOffset * 11 + idx) * 0.025)
+      0.44,
+      Math.min(0.99, baseCoherence - years * 0.014 + seededNoise(seedOffset * 11 + idx) * 0.025)
     );
 
     return {
       date,
       losMm: Number(los.toFixed(2)),
       verticalMm: Number(vertical.toFixed(2)),
+      linearTrendLosMm: Number(linearLos.toFixed(2)),
+      seasonalLosMm: Number(seasonalLos.toFixed(2)),
+      modelFitLosMm: Number(modelFitLos.toFixed(2)),
       rawUnwrappedMm: Number(rawUnwrapped.toFixed(2)),
       atmosphericDelayMm: Number(atmDelay.toFixed(2)),
       coherence: Number(coh.toFixed(3)),
+      perpendicularBaselineM: bperps[idx] ?? 0,
     };
   });
 }
@@ -75,6 +152,11 @@ interface StationSeed {
   lng: number;
   landUse: ObservationPoint['landUse'];
   velV: number;
+  sigma: number;
+  elevResidual: number;
+  risk: InfrastructureRiskClass;
+  asset: string;
+  mechanism: ObservationPoint['primaryMechanism'];
   coh: number;
   elev: number;
   seasonal: number;
@@ -83,10 +165,24 @@ interface StationSeed {
   isRef?: boolean;
 }
 
-function createPoints(seeds: StationSeed[], incidenceAngleDeg: number, regionSalt: number): ObservationPoint[] {
+function createPoints(
+  seeds: StationSeed[],
+  incidenceAngleDeg: number,
+  regionSalt: number
+): ObservationPoint[] {
   const cosInc = Math.cos((incidenceAngleDeg * Math.PI) / 180);
+  const bperps = computeEpochBaselines(regionSalt);
+
   return seeds.map((s, idx) => {
-    const ts = buildTimeSeries(regionSalt * 100 + idx + 1, s.velV, incidenceAngleDeg, s.seasonal, s.accel, s.coh);
+    const ts = buildTimeSeries(
+      regionSalt * 100 + idx + 1,
+      s.velV,
+      incidenceAngleDeg,
+      s.seasonal,
+      s.accel,
+      s.coh,
+      bperps
+    );
     const last = ts[ts.length - 1];
     const velLos = Number((s.velV * cosInc).toFixed(2));
     return {
@@ -98,6 +194,11 @@ function createPoints(seeds: StationSeed[], incidenceAngleDeg: number, regionSal
       landUse: s.landUse,
       velocityVerticalMmYr: Number(s.velV.toFixed(2)),
       velocityLosMmYr: velLos,
+      velocityUncertaintyMmYr: s.sigma,
+      elevationResidualM: s.elevResidual,
+      infrastructureRisk: s.risk,
+      infrastructureAsset: s.asset,
+      primaryMechanism: s.mechanism,
       cumulativeVerticalMm: last.verticalMm,
       cumulativeLosMm: last.losMm,
       temporalCoherence: s.coh,
@@ -111,107 +212,320 @@ function createPoints(seeds: StationSeed[], incidenceAngleDeg: number, regionSal
   });
 }
 
+// 1. BENGALURU: Namma Metro Tunneling & Bellandur / Whitefield Aquifer Depletion
+const BENGALURU_SEEDS: StationSeed[] = [
+  { id: 'BLR-01', name: 'Bellandur Lake Valley Floor', district: 'Bellandur', lat: 12.9312, lng: 77.6742, landUse: 'Dense Urban', velV: -26.8, sigma: 1.4, elevResidual: 3.2, risk: 'Critical', asset: 'Outer Ring Road & Bellandur High-Rise Belt', mechanism: 'Groundwater Extraction', coh: 0.89, elev: 882, seasonal: 7.4, accel: -1.6, anomalyFlag: 'Accelerating Subsidence' },
+  { id: 'BLR-02', name: 'Whitefield ITPL Borewell Cluster', district: 'Whitefield', lat: 12.9854, lng: 77.7364, landUse: 'Industrial', velV: -29.4, sigma: 1.5, elevResidual: 4.1, risk: 'Critical', asset: 'ITPL Tech Corridor & Purple Line Viaduct', mechanism: 'Groundwater Extraction', coh: 0.91, elev: 894, seasonal: 8.2, accel: -1.8, anomalyFlag: 'Accelerating Subsidence' },
+  { id: 'BLR-03', name: 'Varthur Tank Alluvial Margin', district: 'Varthur', lat: 12.9408, lng: 77.7462, landUse: 'Residential', velV: -22.5, sigma: 1.7, elevResidual: -2.8, risk: 'Critical', asset: 'Varthur Arterial Bridge & Residential Enclave', mechanism: 'Groundwater Extraction', coh: 0.84, elev: 876, seasonal: 6.9, accel: -1.2 },
+  { id: 'BLR-04', name: 'Shivajinagar–MG Road TBM Shaft', district: 'Central CBD', lat: 12.9818, lng: 77.6042, landUse: 'Transit Corridor', velV: -18.6, sigma: 1.1, elevResidual: 5.4, risk: 'Critical', asset: 'Namma Metro Pink Line Underground Tunnel', mechanism: 'Urban Construction & Tunneling Load', coh: 0.95, elev: 916, seasonal: 2.6, accel: -1.5, anomalyFlag: 'Differential Gradient' },
+  { id: 'BLR-05', name: 'Dairy Circle–Lakkasandra Portal', district: 'South-Central', lat: 12.9384, lng: 77.6015, landUse: 'Transit Corridor', velV: -15.9, sigma: 1.2, elevResidual: 2.9, risk: 'Moderate', asset: 'Namma Metro Phase 2 Underground Alignment', mechanism: 'Urban Construction & Tunneling Load', coh: 0.94, elev: 908, seasonal: 2.8, accel: -1.1, anomalyFlag: 'Differential Gradient' },
+  { id: 'BLR-06', name: 'Marathahalli ORR Tech Spine', district: 'Mahadevapura', lat: 12.9591, lng: 77.6974, landUse: 'Dense Urban', velV: -21.2, sigma: 1.3, elevResidual: 3.7, risk: 'Critical', asset: 'Outer Ring Road Blue Line Metro Piers', mechanism: 'Groundwater Extraction', coh: 0.92, elev: 889, seasonal: 6.5, accel: -0.9 },
+  { id: 'BLR-07', name: 'Silk Board Multi-Level Interchange', district: 'BTM / HSR', lat: 12.9177, lng: 77.6238, landUse: 'Transit Corridor', velV: -14.8, sigma: 1.3, elevResidual: 4.6, risk: 'Moderate', asset: 'Silk Board Yellow/Blue Line Flyover Stack', mechanism: 'Urban Construction & Tunneling Load', coh: 0.93, elev: 896, seasonal: 4.1, accel: -0.6 },
+  { id: 'BLR-08', name: 'Nagawara–Tannery Road Bore', district: 'Nagawara', lat: 13.0358, lng: 77.6204, landUse: 'Transit Corridor', velV: -13.4, sigma: 1.4, elevResidual: 2.1, risk: 'Moderate', asset: 'Pink Line North Underground Station Box', mechanism: 'Urban Construction & Tunneling Load', coh: 0.9, elev: 904, seasonal: 3.5, accel: -0.7 },
+  { id: 'BLR-09', name: 'Sarjapur Road Aquifer Trough', district: 'Sarjapur', lat: 12.9086, lng: 77.6852, landUse: 'Residential', velV: -19.1, sigma: 1.6, elevResidual: -1.9, risk: 'Moderate', asset: 'High-Density Residential Aquifer Zone', mechanism: 'Groundwater Extraction', coh: 0.87, elev: 886, seasonal: 7.1, accel: -0.8 },
+  { id: 'BLR-10', name: 'Electronic City Phase 1 Core', district: 'Anekal', lat: 12.8452, lng: 77.6602, landUse: 'Industrial', velV: -12.6, sigma: 1.3, elevResidual: 2.4, risk: 'Moderate', asset: 'Hosur Elevated Expressway & SEZ Campuses', mechanism: 'Groundwater Extraction', coh: 0.92, elev: 902, seasonal: 5.2, accel: -0.4 },
+  { id: 'BLR-11', name: 'Hebbal Lake Embankment', district: 'Hebbal', lat: 13.0442, lng: 77.5912, landUse: 'Transit Corridor', velV: -10.8, sigma: 1.5, elevResidual: 1.8, risk: 'Moderate', asset: 'NH-44 Airport Expressway & Hebbal Flyover', mechanism: 'Urban Construction & Tunneling Load', coh: 0.88, elev: 901, seasonal: 4.4, accel: -0.3 },
+  { id: 'BLR-12', name: 'Peenya Industrial Estate', district: 'Peenya', lat: 13.0285, lng: 77.5197, landUse: 'Industrial', velV: -8.4, sigma: 1.2, elevResidual: 1.5, risk: 'Moderate', asset: 'Peenya Manufacturing Hub & Green Line', mechanism: 'Groundwater Extraction', coh: 0.94, elev: 912, seasonal: 3.8, accel: -0.1 },
+  { id: 'BLR-13', name: 'KR Puram Cable-Stayed Span', district: 'KR Puram', lat: 13.0012, lng: 77.6762, landUse: 'Transit Corridor', velV: -11.5, sigma: 1.3, elevResidual: 3.9, risk: 'Moderate', asset: 'KR Puram Rail-Road Interchange', mechanism: 'Urban Construction & Tunneling Load', coh: 0.91, elev: 897, seasonal: 3.9, accel: -0.3 },
+  { id: 'BLR-14', name: 'Yelahanka North Terrace', district: 'Yelahanka', lat: 13.1007, lng: 77.5963, landUse: 'Residential', velV: -3.2, sigma: 1.1, elevResidual: 0.9, risk: 'Stable', asset: 'Yelahanka Suburban Rail Corridor', mechanism: 'Groundwater Extraction', coh: 0.95, elev: 924, seasonal: 2.2, accel: 0.1 },
+  { id: 'BLR-15', name: 'Hesaraghatta Tank Margin', district: 'Northwest', lat: 13.1382, lng: 77.4912, landUse: 'Coastal Fill', velV: -6.7, sigma: 2.3, elevResidual: -3.5, risk: 'Moderate', asset: 'Lakebed Agricultural Fringe', mechanism: 'Groundwater Extraction', coh: 0.66, elev: 889, seasonal: 6.2, accel: -0.2, anomalyFlag: 'Low Coherence Warning' },
+  { id: 'BLR-REF', name: 'Lalbagh Peninsular Gneiss Ref', district: 'Basavanagudi', lat: 12.9507, lng: 77.5848, landUse: 'Historic Core', velV: -0.3, sigma: 0.6, elevResidual: 0.2, risk: 'Stable', asset: 'Archean Peninsular Gneiss Outcrop (GNSS Ref)', mechanism: 'Stable Bedrock Reference', coh: 0.98, elev: 928, seasonal: 0.7, accel: 0.0, isRef: true },
+];
+
+// 2. JOSHIMATH: Himalayan Slope Instability & Main Central Thrust Zone
+const JOSHIMATH_SEEDS: StationSeed[] = [
+  { id: 'JSM-01', name: 'Singhdhar Ward Crown Scarp', district: 'Singhdhar', lat: 30.5572, lng: 79.5618, landUse: 'Himalayan Slope', velV: -118.4, sigma: 2.4, elevResidual: 6.8, risk: 'Critical', asset: 'Singhdhar Residential Slope & Temple Sector', mechanism: 'Himalayan Slope & Thrust Fault', coh: 0.84, elev: 1945, seasonal: 11.2, accel: -6.4, anomalyFlag: 'Accelerating Subsidence' },
+  { id: 'JSM-02', name: 'Marwari JP Colony Seepage Toe', district: 'Marwari', lat: 30.5618, lng: 79.5664, landUse: 'Himalayan Slope', velV: -134.6, sigma: 2.6, elevResidual: 7.4, risk: 'Critical', asset: 'Marwari Subsurface Aquifer Outburst Zone', mechanism: 'Himalayan Slope & Thrust Fault', coh: 0.81, elev: 1780, seasonal: 12.8, accel: -7.2, anomalyFlag: 'Accelerating Subsidence' },
+  { id: 'JSM-03', name: 'Gandhinagar Lower Bench', district: 'Gandhinagar', lat: 30.5546, lng: 79.5655, landUse: 'Dense Urban', velV: -96.2, sigma: 2.1, elevResidual: 5.2, risk: 'Critical', asset: 'Gandhinagar Municipal Road & Retaining Wall', mechanism: 'Himalayan Slope & Thrust Fault', coh: 0.86, elev: 1862, seasonal: 9.6, accel: -4.8, anomalyFlag: 'Differential Gradient' },
+  { id: 'JSM-04', name: 'Manohar Bagh Cracked Terrace', district: 'Manohar Bagh', lat: 30.5528, lng: 79.5624, landUse: 'Residential', velV: -108.5, sigma: 2.3, elevResidual: 5.9, risk: 'Critical', asset: 'Manohar Bagh Masonry Slope Dwellings', mechanism: 'Himalayan Slope & Thrust Fault', coh: 0.85, elev: 1915, seasonal: 10.4, accel: -5.5, anomalyFlag: 'Accelerating Subsidence' },
+  { id: 'JSM-05', name: 'Ravigram Alaknanda Toe Bank', district: 'Ravigram', lat: 30.5594, lng: 79.5738, landUse: 'Himalayan Slope', velV: -84.7, sigma: 2.5, elevResidual: -6.1, risk: 'Critical', asset: 'Alaknanda Riverbank Toe Erosion Escarpment', mechanism: 'Himalayan Slope & Thrust Fault', coh: 0.78, elev: 1640, seasonal: 9.1, accel: -3.6 },
+  { id: 'JSM-06', name: 'NH-7 Badrinath Hairpin Bench', district: 'Lower Bazaar', lat: 30.5579, lng: 79.5692, landUse: 'Transit Corridor', velV: -76.3, sigma: 1.9, elevResidual: 4.5, risk: 'Critical', asset: 'NH-7 Strategic Himalayan Highway Corridor', mechanism: 'Himalayan Slope & Thrust Fault', coh: 0.88, elev: 1825, seasonal: 8.4, accel: -3.2, anomalyFlag: 'Differential Gradient' },
+  { id: 'JSM-07', name: 'Auli Ropeway Tower-1 Pad', district: 'Sunil Ward', lat: 30.5484, lng: 79.5648, landUse: 'Transit Corridor', velV: -54.8, sigma: 1.8, elevResidual: 4.8, risk: 'Moderate', asset: 'Joshimath–Auli Cable Car Foundation Tower', mechanism: 'Himalayan Slope & Thrust Fault', coh: 0.89, elev: 2040, seasonal: 6.7, accel: -1.9 },
+  { id: 'JSM-08', name: 'Sunil Upper Moraine Ridge', district: 'Sunil Ward', lat: 30.5442, lng: 79.5608, landUse: 'Himalayan Slope', velV: -41.2, sigma: 2.0, elevResidual: 3.4, risk: 'Moderate', asset: 'Glacial-Debris Upper Slope Sector', mechanism: 'Himalayan Slope & Thrust Fault', coh: 0.83, elev: 2150, seasonal: 5.8, accel: -1.4 },
+  { id: 'JSM-09', name: 'Narsingh Mandir Historic Core', district: 'Upper Bazaar', lat: 30.5561, lng: 79.5582, landUse: 'Historic Core', velV: -38.9, sigma: 1.6, elevResidual: 2.7, risk: 'Moderate', asset: 'Historic Town Center & Drainage Culverts', mechanism: 'Urban Construction & Tunneling Load', coh: 0.91, elev: 1968, seasonal: 5.1, accel: -1.1 },
+  { id: 'JSM-10', name: 'Vishnuprayag Confluence Shear', district: 'Vishnuprayag', lat: 30.5632, lng: 79.5795, landUse: 'Himalayan Slope', velV: -62.4, sigma: 2.7, elevResidual: -7.2, risk: 'Critical', asset: 'Main Central Thrust (MCT) River Confluence', mechanism: 'Himalayan Slope & Thrust Fault', coh: 0.72, elev: 1410, seasonal: 7.9, accel: -2.4 },
+  { id: 'JSM-11', name: 'Tapovan HRT Portal Margin', district: 'Tapovan', lat: 30.4932, lng: 79.6275, landUse: 'Transit Corridor', velV: -29.6, sigma: 2.2, elevResidual: 4.1, risk: 'Moderate', asset: 'Dhauliganga Valley Hydropower Corridor', mechanism: 'Urban Construction & Tunneling Load', coh: 0.79, elev: 1790, seasonal: 6.1, accel: -0.9 },
+  { id: 'JSM-12', name: 'Helang Forested Slope Fringe', district: 'Helang', lat: 30.5268, lng: 79.5124, landUse: 'Himalayan Slope', velV: -21.4, sigma: 2.9, elevResidual: -5.4, risk: 'Moderate', asset: 'NH-7 Bypass Slope Cut (High Vegetation)', mechanism: 'Himalayan Slope & Thrust Fault', coh: 0.62, elev: 1580, seasonal: 6.4, accel: -0.5, anomalyFlag: 'Low Coherence Warning' },
+  { id: 'JSM-REF', name: 'Pipalkoti Gneiss Bedrock Ref', district: 'Pipalkoti', lat: 30.4315, lng: 79.4285, landUse: 'Himalayan Slope', velV: -0.4, sigma: 0.8, elevResidual: 0.3, risk: 'Stable', asset: 'Competent Crystalline Bedrock Anchor', mechanism: 'Stable Bedrock Reference', coh: 0.96, elev: 1265, seasonal: 0.9, accel: 0.0, isRef: true },
+];
+
+// 3. MUMBAI: Coastal Subsidence & Reclaimed Marine Clay Consolidation
+const MUMBAI_SEEDS: StationSeed[] = [
+  { id: 'MUM-01', name: 'BKC Mithi River Reclaimed Fill', district: 'Bandra East', lat: 19.0653, lng: 72.8685, landUse: 'Dense Urban', velV: -24.6, sigma: 1.3, elevResidual: 4.8, risk: 'Critical', asset: 'BKC Financial Hub & Bullet Train Terminus', mechanism: 'Coastal Landfill Consolidation', coh: 0.93, elev: 4.2, seasonal: 4.8, accel: -1.4, anomalyFlag: 'Accelerating Subsidence' },
+  { id: 'MUM-02', name: 'Navi Mumbai Airport Ulwe Fill', district: 'Panvel / Ulwe', lat: 18.9902, lng: 73.0695, landUse: 'Coastal Fill', velV: -34.2, sigma: 1.8, elevResidual: 3.1, risk: 'Critical', asset: 'NMIA Reclaimed Intertidal Runway Platform', mechanism: 'Coastal Landfill Consolidation', coh: 0.85, elev: 5.5, seasonal: 5.6, accel: -2.1, anomalyFlag: 'Accelerating Subsidence' },
+  { id: 'MUM-03', name: 'Back Bay–Nariman Point Fill', district: 'Colaba / Cuffe Parade', lat: 18.9261, lng: 72.8232, landUse: 'Coastal Fill', velV: -17.4, sigma: 1.2, elevResidual: 5.9, risk: 'Moderate', asset: 'Back Bay Marine Drive Seawall & High-Rises', mechanism: 'Coastal Landfill Consolidation', coh: 0.95, elev: 3.1, seasonal: 3.1, accel: -0.7 },
+  { id: 'MUM-04', name: 'Worli Coastal Road Apron', district: 'Worli', lat: 19.0094, lng: 72.8156, landUse: 'Transit Corridor', velV: -19.8, sigma: 1.3, elevResidual: 4.2, risk: 'Critical', asset: 'Mumbai Coastal Road Reclaimed Interchange', mechanism: 'Urban Construction & Tunneling Load', coh: 0.92, elev: 3.6, seasonal: 3.4, accel: -1.1, anomalyFlag: 'Differential Gradient' },
+  { id: 'MUM-05', name: 'Mahim–Dharavi Creek Margin', district: 'Mahim', lat: 19.0432, lng: 72.8468, landUse: 'Dense Urban', velV: -21.5, sigma: 1.4, elevResidual: 2.4, risk: 'Critical', asset: 'Mithi Estuary Flood Wall & Rail Embankment', mechanism: 'Coastal Landfill Consolidation', coh: 0.9, elev: 2.6, seasonal: 4.3, accel: -0.9 },
+  { id: 'MUM-06', name: 'Sewri MTHL Western Landing', district: 'Sewri', lat: 18.9995, lng: 72.8562, landUse: 'Transit Corridor', velV: -16.2, sigma: 1.2, elevResidual: 3.8, risk: 'Moderate', asset: 'Atal Setu (MTHL) Sea-Link Approach Piers', mechanism: 'Coastal Landfill Consolidation', coh: 0.94, elev: 3.9, seasonal: 2.9, accel: -0.5 },
+  { id: 'MUM-07', name: 'Versova–Juhu Tidal Plain', district: 'Andheri West', lat: 19.1245, lng: 72.8194, landUse: 'Residential', velV: -14.8, sigma: 1.5, elevResidual: 2.1, risk: 'Moderate', asset: 'Coastal Tidal Barrier & Versova Jetty', mechanism: 'Coastal Landfill Consolidation', coh: 0.89, elev: 2.8, seasonal: 4.0, accel: -0.4 },
+  { id: 'MUM-08', name: 'Chembur–Trombay Industrial', district: 'Chembur', lat: 19.0468, lng: 72.9045, landUse: 'Industrial', velV: -15.4, sigma: 1.3, elevResidual: 3.2, risk: 'Moderate', asset: 'Refinery Pipeline & Eastern Freeway Deck', mechanism: 'Groundwater Extraction', coh: 0.93, elev: 6.4, seasonal: 3.6, accel: -0.4 },
+  { id: 'MUM-09', name: 'Cuffe Parade Metro-3 Station', district: 'South Mumbai', lat: 18.9135, lng: 72.8214, landUse: 'Transit Corridor', velV: -13.9, sigma: 1.1, elevResidual: 4.5, risk: 'Moderate', asset: 'Aqua Line Metro-3 Underground Box', mechanism: 'Urban Construction & Tunneling Load', coh: 0.96, elev: 3.3, seasonal: 2.4, accel: -0.6, anomalyFlag: 'Differential Gradient' },
+  { id: 'MUM-10', name: 'Thane Creek Mangrove Fringe', district: 'Vikhroli East', lat: 19.1082, lng: 72.9385, landUse: 'Coastal Fill', velV: -22.1, sigma: 2.4, elevResidual: -2.9, risk: 'Critical', asset: 'Eastern Express Highway Creek Embankment', mechanism: 'Coastal Landfill Consolidation', coh: 0.65, elev: 1.9, seasonal: 5.8, accel: -1.0, anomalyFlag: 'Low Coherence Warning' },
+  { id: 'MUM-11', name: 'Bandra West Pali Slope', district: 'Bandra', lat: 19.0604, lng: 72.8295, landUse: 'Residential', velV: -4.2, sigma: 1.0, elevResidual: 1.1, risk: 'Stable', asset: 'Basalt Ridge Residential Sector', mechanism: 'Coastal Landfill Consolidation', coh: 0.96, elev: 19.0, seasonal: 1.6, accel: 0.0 },
+  { id: 'MUM-12', name: 'Powai Lake Upland Terrace', district: 'Powai', lat: 19.1197, lng: 72.9051, landUse: 'Dense Urban', velV: -2.8, sigma: 0.9, elevResidual: 0.8, risk: 'Stable', asset: 'IIT Bombay / Powai Basalt Terrace', mechanism: 'Stable Bedrock Reference', coh: 0.97, elev: 38.5, seasonal: 1.4, accel: 0.1 },
+  { id: 'MUM-REF', name: 'Malabar Hill Deccan Basalt Ref', district: 'Malabar Hill', lat: 18.9548, lng: 72.7985, landUse: 'Historic Core', velV: -0.2, sigma: 0.5, elevResidual: 0.1, risk: 'Stable', asset: 'Deccan Trap Basalt Outcrop (SOI Benchmark)', mechanism: 'Stable Bedrock Reference', coh: 0.98, elev: 52.0, seasonal: 0.6, accel: 0.0, isRef: true },
+];
+
+// 4. International Benchmark: Jakarta Metropolitan Basin
 const JAKARTA_SEEDS: StationSeed[] = [
-  { id: 'JKT-01', name: 'Muara Baru Seawall', district: 'Penjaringan', lat: -6.1045, lng: 106.7985, landUse: 'Coastal Fill', velV: -114.6, coh: 0.87, elev: 1.2, seasonal: 5.4, accel: -4.2, anomalyFlag: 'Accelerating Subsidence' },
-  { id: 'JKT-02', name: 'Pluit Pumping Station', district: 'Penjaringan', lat: -6.1152, lng: 106.7912, landUse: 'Dense Urban', velV: -98.4, coh: 0.91, elev: 1.8, seasonal: 4.8, accel: -2.6, anomalyFlag: 'Accelerating Subsidence' },
-  { id: 'JKT-03', name: 'Pantai Indah Kapuk East', district: 'Kamal Muara', lat: -6.1094, lng: 106.7438, landUse: 'Coastal Fill', velV: -86.2, coh: 0.84, elev: 2.1, seasonal: 6.1, accel: -1.9 },
-  { id: 'JKT-04', name: 'Cengkareng Industrial Hub', district: 'Cengkareng', lat: -6.1482, lng: 106.7321, landUse: 'Industrial', velV: -74.5, coh: 0.89, elev: 5.4, seasonal: 4.2, accel: -1.5 },
-  { id: 'JKT-05', name: 'Tanjung Priok Terminal', district: 'Tanjung Priok', lat: -6.1058, lng: 106.8824, landUse: 'Industrial', velV: -68.9, coh: 0.92, elev: 2.6, seasonal: 3.5, accel: -0.9 },
-  { id: 'JKT-06', name: 'Sunter Basin South', district: 'Tanjung Priok', lat: -6.1425, lng: 106.8672, landUse: 'Residential', velV: -54.2, coh: 0.88, elev: 4.0, seasonal: 4.6, accel: -0.6 },
-  { id: 'JKT-07', name: 'Ancol Coastal Viaduct', district: 'Pademangan', lat: -6.1228, lng: 106.8355, landUse: 'Transit Corridor', velV: -62.7, coh: 0.86, elev: 2.3, seasonal: 3.9, accel: -1.4, anomalyFlag: 'Differential Gradient' },
-  { id: 'JKT-08', name: 'Kota Tua Heritage Block', district: 'Tamansari', lat: -6.1352, lng: 106.8133, landUse: 'Historic Core', velV: -43.8, coh: 0.93, elev: 4.8, seasonal: 3.1, accel: -0.4 },
-  { id: 'JKT-09', name: 'Kelapa Gading Depot', district: 'Kelapa Gading', lat: -6.1614, lng: 106.9042, landUse: 'Dense Urban', velV: -49.5, coh: 0.9, elev: 3.7, seasonal: 4.1, accel: -0.7 },
-  { id: 'JKT-10', name: 'Cakung Logistics Park', district: 'Cakung', lat: -6.1782, lng: 106.9425, landUse: 'Industrial', velV: -58.3, coh: 0.82, elev: 6.2, seasonal: 5.2, accel: -1.2 },
-  { id: 'JKT-11', name: 'Grogol Transit Interchange', district: 'Grogol', lat: -6.1667, lng: 106.7892, landUse: 'Transit Corridor', velV: -39.1, coh: 0.91, elev: 7.5, seasonal: 3.2, accel: -0.2 },
-  { id: 'JKT-12', name: 'Monas Civic Plaza', district: 'Gambir', lat: -6.1754, lng: 106.8272, landUse: 'Dense Urban', velV: -22.4, coh: 0.95, elev: 8.9, seasonal: 2.4, accel: 0.1 },
-  { id: 'JKT-13', name: 'Sudirman CBD Spine', district: 'Setiabudi', lat: -6.2145, lng: 106.8214, landUse: 'Dense Urban', velV: -17.6, coh: 0.96, elev: 13.5, seasonal: 2.1, accel: 0.0 },
-  { id: 'JKT-14', name: 'Kemayoran Runway Axis', district: 'Kemayoran', lat: -6.1538, lng: 106.8511, landUse: 'Residential', velV: -34.2, coh: 0.89, elev: 5.8, seasonal: 3.6, accel: -0.5 },
-  { id: 'JKT-15', name: 'Kebayoran Baru Terrace', district: 'Kebayoran Baru', lat: -6.2442, lng: 106.7981, landUse: 'Residential', velV: -9.8, coh: 0.94, elev: 21.0, seasonal: 1.9, accel: 0.2 },
-  { id: 'JKT-16', name: 'Depok Bedrock Reference', district: 'Jagakarsa', lat: -6.3185, lng: 106.8254, landUse: 'Residential', velV: -0.4, coh: 0.97, elev: 54.0, seasonal: 0.8, accel: 0.0, isRef: true },
-  { id: 'JKT-17', name: 'Marunda Wetland Edge', district: 'Cilincing', lat: -6.1012, lng: 106.9588, landUse: 'Coastal Fill', velV: -79.4, coh: 0.64, elev: 1.5, seasonal: 6.4, accel: -2.1, anomalyFlag: 'Low Coherence Warning' },
-  { id: 'JKT-18', name: 'Bekasi West Aquifer Well', district: 'Pondok Ungu', lat: -6.1885, lng: 106.9812, landUse: 'Industrial', velV: -44.7, coh: 0.85, elev: 9.4, seasonal: 4.5, accel: -0.8 },
+  { id: 'JKT-01', name: 'Muara Baru Seawall', district: 'Penjaringan', lat: -6.1045, lng: 106.7985, landUse: 'Coastal Fill', velV: -114.6, sigma: 2.1, elevResidual: 3.8, risk: 'Critical', asset: 'North Jakarta Coastal Flood Defense Wall', mechanism: 'Groundwater Extraction', coh: 0.87, elev: 1.2, seasonal: 5.4, accel: -4.2, anomalyFlag: 'Accelerating Subsidence' },
+  { id: 'JKT-02', name: 'Pluit Pumping Station', district: 'Penjaringan', lat: -6.1152, lng: 106.7912, landUse: 'Dense Urban', velV: -98.4, sigma: 1.9, elevResidual: 3.1, risk: 'Critical', asset: 'Pluit Polder Stormwater Pumping Complex', mechanism: 'Groundwater Extraction', coh: 0.91, elev: 1.8, seasonal: 4.8, accel: -2.6, anomalyFlag: 'Accelerating Subsidence' },
+  { id: 'JKT-03', name: 'Pantai Indah Kapuk East', district: 'Kamal Muara', lat: -6.1094, lng: 106.7438, landUse: 'Coastal Fill', velV: -86.2, sigma: 2.0, elevResidual: 2.5, risk: 'Critical', asset: 'Reclaimed Coastal Tollway Corridor', mechanism: 'Coastal Landfill Consolidation', coh: 0.84, elev: 2.1, seasonal: 6.1, accel: -1.9 },
+  { id: 'JKT-04', name: 'Cengkareng Industrial Hub', district: 'Cengkareng', lat: -6.1482, lng: 106.7321, landUse: 'Industrial', velV: -74.5, sigma: 1.7, elevResidual: 2.8, risk: 'Critical', asset: 'West Jakarta Industrial Aquifer Belt', mechanism: 'Groundwater Extraction', coh: 0.89, elev: 5.4, seasonal: 4.2, accel: -1.5 },
+  { id: 'JKT-05', name: 'Tanjung Priok Terminal', district: 'Tanjung Priok', lat: -6.1058, lng: 106.8824, landUse: 'Industrial', velV: -68.9, sigma: 1.6, elevResidual: 4.2, risk: 'Critical', asset: 'International Container Port Quays', mechanism: 'Coastal Landfill Consolidation', coh: 0.92, elev: 2.6, seasonal: 3.5, accel: -0.9 },
+  { id: 'JKT-06', name: 'Ancol Coastal Viaduct', district: 'Pademangan', lat: -6.1228, lng: 106.8355, landUse: 'Transit Corridor', velV: -62.7, sigma: 1.8, elevResidual: 3.4, risk: 'Critical', asset: 'Elevated Harbour Toll Road', mechanism: 'Urban Construction & Tunneling Load', coh: 0.86, elev: 2.3, seasonal: 3.9, accel: -1.4, anomalyFlag: 'Differential Gradient' },
+  { id: 'JKT-07', name: 'Kota Tua Heritage Block', district: 'Tamansari', lat: -6.1352, lng: 106.8133, landUse: 'Historic Core', velV: -43.8, sigma: 1.4, elevResidual: 2.1, risk: 'Moderate', asset: 'Historic Masonry Core & Rail Station', mechanism: 'Groundwater Extraction', coh: 0.93, elev: 4.8, seasonal: 3.1, accel: -0.4 },
+  { id: 'JKT-08', name: 'Sudirman CBD Spine', district: 'Setiabudi', lat: -6.2145, lng: 106.8214, landUse: 'Dense Urban', velV: -17.6, sigma: 1.1, elevResidual: 4.9, risk: 'Moderate', asset: 'Jakarta MRT North-South Corridor', mechanism: 'Urban Construction & Tunneling Load', coh: 0.96, elev: 13.5, seasonal: 2.1, accel: 0.0 },
+  { id: 'JKT-09', name: 'Marunda Wetland Edge', district: 'Cilincing', lat: -6.1012, lng: 106.9588, landUse: 'Coastal Fill', velV: -79.4, sigma: 2.8, elevResidual: -4.1, risk: 'Critical', asset: 'Eastern Coastal Levee & Port Expansion', mechanism: 'Coastal Landfill Consolidation', coh: 0.64, elev: 1.5, seasonal: 6.4, accel: -2.1, anomalyFlag: 'Low Coherence Warning' },
+  { id: 'JKT-16', name: 'Depok Bedrock Reference', district: 'Jagakarsa', lat: -6.3185, lng: 106.8254, landUse: 'Residential', velV: -0.4, sigma: 0.6, elevResidual: 0.2, risk: 'Stable', asset: 'South Jakarta Stable Terrace Reference', mechanism: 'Stable Bedrock Reference', coh: 0.97, elev: 54.0, seasonal: 0.8, accel: 0.0, isRef: true },
 ];
 
+// 5. International Benchmark: Mexico City Lacustrine Basin
 const MEXICO_CITY_SEEDS: StationSeed[] = [
-  { id: 'MEX-01', name: 'AICM Terminal 2 Apron', district: 'Venustiano Carranza', lat: 19.4231, lng: -99.0764, landUse: 'Transit Corridor', velV: -178.5, coh: 0.89, elev: 2230, seasonal: 6.8, accel: -5.1, anomalyFlag: 'Accelerating Subsidence' },
-  { id: 'MEX-02', name: 'Nezahualcoyotl Lakebed', district: 'Nezahualcoyotl', lat: 19.4024, lng: -99.0145, landUse: 'Dense Urban', velV: -194.2, coh: 0.86, elev: 2228, seasonal: 7.4, accel: -4.8, anomalyFlag: 'Accelerating Subsidence' },
-  { id: 'MEX-03', name: 'Iztapalapa Fault Zone', district: 'Iztapalapa', lat: 19.3572, lng: -99.0628, landUse: 'Residential', velV: -146.3, coh: 0.84, elev: 2234, seasonal: 6.2, accel: -3.9, anomalyFlag: 'Differential Gradient' },
-  { id: 'MEX-04', name: 'Chalco Lacustrine Core', district: 'Valle de Chalco', lat: 19.2914, lng: -98.9432, landUse: 'Residential', velV: -162.8, coh: 0.79, elev: 2232, seasonal: 7.0, accel: -3.2 },
-  { id: 'MEX-05', name: 'Zocalo Cathedral Plaza', district: 'Cuauhtemoc', lat: 19.4326, lng: -99.1332, landUse: 'Historic Core', velV: -88.4, coh: 0.94, elev: 2238, seasonal: 4.5, accel: -1.1 },
-  { id: 'MEX-06', name: 'Reforma Angel Corridor', district: 'Cuauhtemoc', lat: 19.4270, lng: -99.1677, landUse: 'Dense Urban', velV: -61.2, coh: 0.95, elev: 2244, seasonal: 3.4, accel: -0.5 },
-  { id: 'MEX-07', name: 'Roma Norte Alluvial Rim', district: 'Cuauhtemoc', lat: 19.4184, lng: -99.1628, landUse: 'Dense Urban', velV: -74.6, coh: 0.92, elev: 2241, seasonal: 3.8, accel: -0.8 },
-  { id: 'MEX-08', name: 'Tlahuac Metro Viaduct', district: 'Tlahuac', lat: 19.2965, lng: -99.0355, landUse: 'Transit Corridor', velV: -129.4, coh: 0.87, elev: 2233, seasonal: 5.9, accel: -2.4, anomalyFlag: 'Differential Gradient' },
-  { id: 'MEX-09', name: 'Gustavo A. Madero Basin', district: 'GAM', lat: 19.4842, lng: -99.1082, landUse: 'Industrial', velV: -112.1, coh: 0.88, elev: 2235, seasonal: 5.1, accel: -1.7 },
-  { id: 'MEX-10', name: 'Ecatepec East Plain', district: 'Ecatepec', lat: 19.5528, lng: -99.0264, landUse: 'Industrial', velV: -138.9, coh: 0.83, elev: 2231, seasonal: 5.5, accel: -2.2 },
-  { id: 'MEX-11', name: 'Polanco Transition Shelf', district: 'Miguel Hidalgo', lat: 19.4335, lng: -99.1942, landUse: 'Dense Urban', velV: -26.4, coh: 0.96, elev: 2262, seasonal: 2.1, accel: 0.0 },
-  { id: 'MEX-12', name: 'Coyoacan Basalt Edge', district: 'Coyoacan', lat: 19.3498, lng: -99.1621, landUse: 'Historic Core', velV: -14.2, coh: 0.95, elev: 2258, seasonal: 1.7, accel: 0.2 },
-  { id: 'MEX-13', name: 'Xochimilco Canal Belt', district: 'Xochimilco', lat: 19.2634, lng: -99.1045, landUse: 'Coastal Fill', velV: -98.7, coh: 0.66, elev: 2235, seasonal: 6.5, accel: -1.9, anomalyFlag: 'Low Coherence Warning' },
-  { id: 'MEX-14', name: 'UNAM Pedregal Bedrock Ref', district: 'Coyoacan', lat: 19.3264, lng: -99.1815, landUse: 'Dense Urban', velV: -0.3, coh: 0.98, elev: 2296, seasonal: 0.6, accel: 0.0, isRef: true },
-  { id: 'MEX-15', name: 'Azcapotzalco Rail Yard', district: 'Azcapotzalco', lat: 19.4864, lng: -99.1842, landUse: 'Industrial', velV: -48.5, coh: 0.91, elev: 2248, seasonal: 3.1, accel: -0.6 },
-  { id: 'MEX-16', name: 'Texcoco Lakebed North', district: 'Texcoco', lat: 19.4712, lng: -99.0024, landUse: 'Coastal Fill', velV: -184.0, coh: 0.74, elev: 2226, seasonal: 7.9, accel: -4.1 },
-];
-
-const SF_BAY_SEEDS: StationSeed[] = [
-  { id: 'SFB-01', name: 'Treasure Island South Fill', district: 'San Francisco', lat: 37.8214, lng: -122.3705, landUse: 'Coastal Fill', velV: -19.8, coh: 0.92, elev: 3.4, seasonal: 2.3, accel: -0.6, anomalyFlag: 'Differential Gradient' },
-  { id: 'SFB-02', name: 'Mission Bay Engineered Fill', district: 'San Francisco', lat: 37.7706, lng: -122.3912, landUse: 'Dense Urban', velV: -11.4, coh: 0.95, elev: 4.1, seasonal: 1.8, accel: -0.2 },
-  { id: 'SFB-03', name: 'SFO Runway 28R Reclaimed', district: 'San Mateo', lat: 37.6213, lng: -122.3790, landUse: 'Transit Corridor', velV: -15.6, coh: 0.94, elev: 3.8, seasonal: 2.1, accel: -0.4, anomalyFlag: 'Accelerating Subsidence' },
-  { id: 'SFB-04', name: 'Foster City Levee Margin', district: 'Foster City', lat: 37.5585, lng: -122.2711, landUse: 'Coastal Fill', velV: -14.2, coh: 0.91, elev: 2.2, seasonal: 2.4, accel: -0.3 },
-  { id: 'SFB-05', name: 'Redwood Shores Basin', district: 'Redwood City', lat: 37.5304, lng: -122.2482, landUse: 'Residential', velV: -12.7, coh: 0.9, elev: 2.5, seasonal: 2.6, accel: -0.1 },
-  { id: 'SFB-06', name: 'Oakland Port Container Quay', district: 'Oakland', lat: 37.7955, lng: -122.3095, landUse: 'Industrial', velV: -9.8, coh: 0.94, elev: 4.6, seasonal: 1.5, accel: -0.1 },
-  { id: 'SFB-07', name: 'Alameda Bay Farm Fill', district: 'Alameda', lat: 37.7345, lng: -122.2442, landUse: 'Coastal Fill', velV: -11.9, coh: 0.91, elev: 2.9, seasonal: 2.0, accel: -0.3 },
-  { id: 'SFB-08', name: 'San Jose Aquifer Core', district: 'Santa Clara', lat: 37.3688, lng: -121.9642, landUse: 'Dense Urban', velV: 3.8, coh: 0.93, elev: 21.0, seasonal: 8.4, accel: 0.7, anomalyFlag: 'Seasonal Rebound' },
-  { id: 'SFB-09', name: 'Sunnyvale Tech Campus', district: 'Sunnyvale', lat: 37.3964, lng: -122.0256, landUse: 'Industrial', velV: 1.4, coh: 0.95, elev: 14.5, seasonal: 6.9, accel: 0.4, anomalyFlag: 'Seasonal Rebound' },
-  { id: 'SFB-10', name: 'Palo Alto Baylands Edge', district: 'Palo Alto', lat: 37.4562, lng: -122.1065, landUse: 'Coastal Fill', velV: -8.6, coh: 0.73, elev: 2.1, seasonal: 3.1, accel: -0.2, anomalyFlag: 'Low Coherence Warning' },
-  { id: 'SFB-11', name: 'Financial District High-Rise', district: 'San Francisco', lat: 37.7902, lng: -122.3988, landUse: 'Dense Urban', velV: -7.9, coh: 0.97, elev: 6.8, seasonal: 1.2, accel: -0.1 },
-  { id: 'SFB-12', name: 'Hayward Fault Creep Strip', district: 'Fremont', lat: 37.5528, lng: -121.9842, landUse: 'Transit Corridor', velV: -5.4, coh: 0.92, elev: 18.2, seasonal: 2.2, accel: -0.3 },
-  { id: 'SFB-13', name: 'Emeryville Marina Fill', district: 'Emeryville', lat: 37.8384, lng: -122.3012, landUse: 'Dense Urban', velV: -10.3, coh: 0.93, elev: 3.1, seasonal: 1.7, accel: -0.2 },
-  { id: 'SFB-14', name: 'Twin Peaks Franciscan Ref', district: 'San Francisco', lat: 37.7544, lng: -122.4477, landUse: 'Residential', velV: 0.1, coh: 0.98, elev: 278.0, seasonal: 0.5, accel: 0.0, isRef: true },
-  { id: 'SFB-15', name: 'Milpitas Transit Hub', district: 'Milpitas', lat: 37.4104, lng: -121.8912, landUse: 'Transit Corridor', velV: -4.2, coh: 0.91, elev: 12.6, seasonal: 5.8, accel: 0.2 },
-  { id: 'SFB-16', name: 'Daly City Coastal Bluff', district: 'Daly City', lat: 37.6879, lng: -122.4702, landUse: 'Residential', velV: -6.1, coh: 0.89, elev: 88.0, seasonal: 1.9, accel: -0.1 },
-];
-
-const VENICE_SEEDS: StationSeed[] = [
-  { id: 'VCE-01', name: 'San Marco Piazza Quay', district: 'San Marco', lat: 45.4342, lng: 12.3388, landUse: 'Historic Core', velV: -3.9, coh: 0.96, elev: 0.9, seasonal: 1.4, accel: -0.1 },
-  { id: 'VCE-02', name: 'Tronchetto Reclaimed Island', district: 'Santa Croce', lat: 45.4414, lng: 12.3065, landUse: 'Coastal Fill', velV: -9.8, coh: 0.93, elev: 1.6, seasonal: 1.9, accel: -0.4, anomalyFlag: 'Differential Gradient' },
-  { id: 'VCE-03', name: 'Porto Marghera Terminal', district: 'Marghera', lat: 45.4538, lng: 12.2484, landUse: 'Industrial', velV: -6.4, coh: 0.95, elev: 2.3, seasonal: 1.6, accel: -0.2 },
-  { id: 'VCE-04', name: 'Lido Malamocco Barrier', district: 'Lido', lat: 45.3442, lng: 12.3175, landUse: 'Coastal Fill', velV: -11.6, coh: 0.88, elev: 1.4, seasonal: 2.2, accel: -0.6, anomalyFlag: 'Accelerating Subsidence' },
-  { id: 'VCE-05', name: 'Chioggia South Lagoon', district: 'Chioggia', lat: 45.2206, lng: 12.2794, landUse: 'Historic Core', velV: -13.2, coh: 0.89, elev: 1.1, seasonal: 2.4, accel: -0.5, anomalyFlag: 'Accelerating Subsidence' },
-  { id: 'VCE-06', name: 'Murano Glassworks Quay', district: 'Murano', lat: 45.4585, lng: 12.3568, landUse: 'Historic Core', velV: -5.1, coh: 0.94, elev: 1.2, seasonal: 1.5, accel: -0.1 },
-  { id: 'VCE-07', name: 'Burano Northern Shoal', district: 'Burano', lat: 45.4854, lng: 12.4167, landUse: 'Historic Core', velV: -7.4, coh: 0.9, elev: 1.0, seasonal: 1.8, accel: -0.2 },
-  { id: 'VCE-08', name: 'Ponte della Liberta Causeway', district: 'Cannaregio', lat: 45.4582, lng: 12.2952, landUse: 'Transit Corridor', velV: -4.8, coh: 0.95, elev: 2.8, seasonal: 1.2, accel: -0.1 },
-  { id: 'VCE-09', name: 'Marco Polo Airport Apron', district: 'Tessera', lat: 45.5053, lng: 12.3519, landUse: 'Transit Corridor', velV: -8.3, coh: 0.94, elev: 2.1, seasonal: 2.0, accel: -0.3 },
-  { id: 'VCE-10', name: 'Giudecca Maritime Basin', district: 'Dorsoduro', lat: 45.4258, lng: 12.3228, landUse: 'Historic Core', velV: -4.3, coh: 0.96, elev: 1.3, seasonal: 1.3, accel: -0.1 },
-  { id: 'VCE-11', name: 'Punta Sabbioni MOSE Inlet', district: 'Cavallino', lat: 45.4426, lng: 12.4264, landUse: 'Coastal Fill', velV: -10.5, coh: 0.85, elev: 1.5, seasonal: 2.5, accel: -0.4 },
-  { id: 'VCE-12', name: 'Mestre Mainland Core', district: 'Mestre', lat: 45.4908, lng: 12.2425, landUse: 'Dense Urban', velV: -2.1, coh: 0.96, elev: 4.5, seasonal: 1.1, accel: 0.0 },
-  { id: 'VCE-13', name: 'Mogliano Veneto Stable Ref', district: 'Treviso Border', lat: 45.5582, lng: 12.2381, landUse: 'Residential', velV: -0.2, coh: 0.98, elev: 8.4, seasonal: 0.6, accel: 0.0, isRef: true },
-  { id: 'VCE-14', name: 'Sant Erasmo Tidal Flat', district: 'Lagoon East', lat: 45.4622, lng: 12.4095, landUse: 'Coastal Fill', velV: -8.9, coh: 0.67, elev: 0.9, seasonal: 2.8, accel: -0.3, anomalyFlag: 'Low Coherence Warning' },
-];
-
-const HOUSTON_SEEDS: StationSeed[] = [
-  { id: 'HOU-01', name: 'Katy Aquifer Depression', district: 'Katy', lat: 29.7858, lng: -95.8245, landUse: 'Residential', velV: -31.4, coh: 0.91, elev: 43.0, seasonal: 4.8, accel: -1.3, anomalyFlag: 'Accelerating Subsidence' },
-  { id: 'HOU-02', name: 'Jersey Village Bowl', district: 'NW Harris', lat: 29.8877, lng: -95.5630, landUse: 'Residential', velV: -28.6, coh: 0.92, elev: 34.2, seasonal: 4.5, accel: -1.1, anomalyFlag: 'Accelerating Subsidence' },
-  { id: 'HOU-03', name: 'Cypress Creek Corridor', district: 'Cypress', lat: 29.9691, lng: -95.6972, landUse: 'Residential', velV: -24.2, coh: 0.89, elev: 46.5, seasonal: 4.2, accel: -0.9 },
-  { id: 'HOU-04', name: 'The Woodlands South', district: 'Montgomery', lat: 30.1412, lng: -95.4613, landUse: 'Dense Urban', velV: -22.8, coh: 0.87, elev: 41.0, seasonal: 3.9, accel: -0.8 },
-  { id: 'HOU-05', name: 'Long Point Fault Scarp', district: 'Spring Branch', lat: 29.7985, lng: -95.5242, landUse: 'Transit Corridor', velV: -17.9, coh: 0.94, elev: 24.5, seasonal: 3.1, accel: -0.7, anomalyFlag: 'Differential Gradient' },
-  { id: 'HOU-06', name: 'Energy Corridor West', district: 'West Houston', lat: 29.7824, lng: -95.6312, landUse: 'Dense Urban', velV: -20.5, coh: 0.95, elev: 28.4, seasonal: 3.6, accel: -0.6 },
-  { id: 'HOU-07', name: 'Baytown Coastal Industrial', district: 'Baytown', lat: 29.7355, lng: -94.9774, landUse: 'Industrial', velV: -11.4, coh: 0.93, elev: 8.5, seasonal: 2.5, accel: -0.2 },
-  { id: 'HOU-08', name: 'Pasadena Ship Channel', district: 'Pasadena', lat: 29.7112, lng: -95.1825, landUse: 'Industrial', velV: -9.2, coh: 0.94, elev: 9.8, seasonal: 2.3, accel: -0.1 },
-  { id: 'HOU-09', name: 'Clear Lake / NASA Basin', district: 'Clear Lake', lat: 29.5588, lng: -95.0932, landUse: 'Dense Urban', velV: -8.6, coh: 0.92, elev: 6.4, seasonal: 2.1, accel: -0.1 },
-  { id: 'HOU-10', name: 'Galveston Causeway', district: 'Galveston', lat: 29.2982, lng: -94.8895, landUse: 'Transit Corridor', velV: -10.9, coh: 0.86, elev: 2.4, seasonal: 2.8, accel: -0.3 },
-  { id: 'HOU-11', name: 'Downtown Houston Core', district: 'Central', lat: 29.7604, lng: -95.3698, landUse: 'Dense Urban', velV: -4.8, coh: 0.97, elev: 15.2, seasonal: 1.7, accel: 0.0 },
-  { id: 'HOU-12', name: 'Sugar Land Alluvial Fan', district: 'Fort Bend', lat: 29.6197, lng: -95.6349, landUse: 'Residential', velV: -14.3, coh: 0.91, elev: 29.8, seasonal: 3.4, accel: -0.4 },
-  { id: 'HOU-13', name: 'Brazos Bend Marsh Fringe', district: 'Fort Bend South', lat: 29.5125, lng: -95.5521, landUse: 'Coastal Fill', velV: -13.1, coh: 0.65, elev: 19.0, seasonal: 4.1, accel: -0.3, anomalyFlag: 'Low Coherence Warning' },
-  { id: 'HOU-14', name: 'Houston East Stable Ref', district: 'Northeast Harris', lat: 29.8452, lng: -95.1528, landUse: 'Residential', velV: -0.3, coh: 0.97, elev: 16.5, seasonal: 0.7, accel: 0.0, isRef: true },
+  { id: 'MEX-01', name: 'AICM Terminal 2 Apron', district: 'Venustiano Carranza', lat: 19.4231, lng: -99.0764, landUse: 'Transit Corridor', velV: -178.5, sigma: 2.6, elevResidual: 4.5, risk: 'Critical', asset: 'International Airport Runways & Terminal', mechanism: 'Groundwater Extraction', coh: 0.89, elev: 2230, seasonal: 6.8, accel: -5.1, anomalyFlag: 'Accelerating Subsidence' },
+  { id: 'MEX-02', name: 'Nezahualcoyotl Lakebed', district: 'Nezahualcoyotl', lat: 19.4024, lng: -99.0145, landUse: 'Dense Urban', velV: -194.2, sigma: 2.9, elevResidual: 3.9, risk: 'Critical', asset: 'Former Lake Texcoco Clay Aquitard', mechanism: 'Groundwater Extraction', coh: 0.86, elev: 2228, seasonal: 7.4, accel: -4.8, anomalyFlag: 'Accelerating Subsidence' },
+  { id: 'MEX-03', name: 'Iztapalapa Fault Zone', district: 'Iztapalapa', lat: 19.3572, lng: -99.0628, landUse: 'Residential', velV: -146.3, sigma: 2.5, elevResidual: 5.2, risk: 'Critical', asset: 'Differential Clay-Volcanic Margin', mechanism: 'Himalayan Slope & Thrust Fault', coh: 0.84, elev: 2234, seasonal: 6.2, accel: -3.9, anomalyFlag: 'Differential Gradient' },
+  { id: 'MEX-04', name: 'Zocalo Cathedral Plaza', district: 'Cuauhtemoc', lat: 19.4326, lng: -99.1332, landUse: 'Historic Core', velV: -88.4, sigma: 1.7, elevResidual: 3.6, risk: 'Critical', asset: 'Historic Center Masonry & Metro Line 2', mechanism: 'Groundwater Extraction', coh: 0.94, elev: 2238, seasonal: 4.5, accel: -1.1 },
+  { id: 'MEX-05', name: 'Tlahuac Metro Viaduct', district: 'Tlahuac', lat: 19.2965, lng: -99.0355, landUse: 'Transit Corridor', velV: -129.4, sigma: 2.2, elevResidual: 4.8, risk: 'Critical', asset: 'Elevated Metro Line 12 Corridor', mechanism: 'Urban Construction & Tunneling Load', coh: 0.87, elev: 2233, seasonal: 5.9, accel: -2.4, anomalyFlag: 'Differential Gradient' },
+  { id: 'MEX-06', name: 'Polanco Transition Shelf', district: 'Miguel Hidalgo', lat: 19.4335, lng: -99.1942, landUse: 'Dense Urban', velV: -26.4, sigma: 1.2, elevResidual: 2.9, risk: 'Moderate', asset: 'Western Piedmont Transition Shelf', mechanism: 'Groundwater Extraction', coh: 0.96, elev: 2262, seasonal: 2.1, accel: 0.0 },
+  { id: 'MEX-07', name: 'Xochimilco Canal Belt', district: 'Xochimilco', lat: 19.2634, lng: -99.1045, landUse: 'Coastal Fill', velV: -98.7, sigma: 3.1, elevResidual: -4.2, risk: 'Critical', asset: 'Lacustrine Wetland Margin', mechanism: 'Groundwater Extraction', coh: 0.66, elev: 2235, seasonal: 6.5, accel: -1.9, anomalyFlag: 'Low Coherence Warning' },
+  { id: 'MEX-14', name: 'UNAM Pedregal Bedrock Ref', district: 'Coyoacan', lat: 19.3264, lng: -99.1815, landUse: 'Dense Urban', velV: -0.3, sigma: 0.5, elevResidual: 0.1, risk: 'Stable', asset: 'Pedregal Basalt Lava Flow Anchor', mechanism: 'Stable Bedrock Reference', coh: 0.98, elev: 2296, seasonal: 0.6, accel: 0.0, isRef: true },
 ];
 
 export const INITIAL_REGIONS: RegionDataset[] = [
   {
+    id: 'bengaluru-metro-aquifer',
+    name: 'Bengaluru Metro & Aquifer Basin',
+    city: 'Bengaluru',
+    country: 'India',
+    provenance: 'demonstration',
+    defaultMissionId: 'eos04-c',
+    satelliteSource: 'EOS-04 / RISAT-1A (C-Band MRS, λ = 5.60 cm)',
+    orbitTrack: 'Ascending Path 142 / Frame 041 (PS-InSAR + SBAS)',
+    incidenceAngleDeg: 36.2,
+    wavelengthCm: 5.6,
+    center: [12.9716, 77.6246],
+    defaultZoom: 11,
+    monitoredAreaKm2: 741.0,
+    monitoringStart: EPOCH_DATES[0],
+    monitoringEnd: EPOCH_DATES[EPOCH_DATES.length - 1],
+    epochCount: EPOCH_DATES.length,
+    interferogramCount: 57,
+    processingStatus: 'Demonstration Baseline',
+    fileName: 'bengaluru_eos04_nisar_sbas_demo.h5',
+    fileFormat: 'HDF5 / MintPy PS-InSAR + SBAS Schema (Demonstration)',
+    fileSizeMb: 448.2,
+    geologicalSummary:
+      'Fractured weathered Peninsular Gneiss overburden subject to intense borewell aquifer depletion in Bellandur–Whitefield alongside localized dewatering settlement along Namma Metro Phase 2 underground TBM tunneling corridors.',
+    referencePointId: 'BLR-REF',
+    points: createPoints(BENGALURU_SEEDS, 36.2, 11),
+    interferograms: buildInterferogramNetwork(11, 0.91),
+    hotspots: [
+      {
+        id: 'HS-BLR-1',
+        name: 'Whitefield–Varthur Deep Aquifer Depression',
+        lat: 12.9631,
+        lng: 77.7413,
+        radiusMeters: 3400,
+        maxVelocityMmYr: -29.4,
+        maxCumulativeMm: -124.2,
+        affectedAreaKm2: 36.3,
+        priority: 'High Priority',
+        infrastructureRisk: 'Critical',
+        geophysicalContext:
+          'Sustained over-extraction from fractured granite-gneiss aquifers beneath rapid IT/residential development exhibiting strong dry-season drawdown.',
+        correlatedStationIds: ['BLR-02', 'BLR-03', 'BLR-06'],
+      },
+      {
+        id: 'HS-BLR-2',
+        name: 'Bellandur–ORR Valley Alluvial Bowl',
+        lat: 12.9312,
+        lng: 77.6742,
+        radiusMeters: 2900,
+        maxVelocityMmYr: -26.8,
+        maxCumulativeMm: -112.4,
+        affectedAreaKm2: 26.4,
+        priority: 'High Priority',
+        infrastructureRisk: 'Critical',
+        geophysicalContext:
+          'Compressible lake-bed lacustrine sediments combined with dense commercial surcharge loading and groundwater pumping along Outer Ring Road.',
+        correlatedStationIds: ['BLR-01', 'BLR-06', 'BLR-09'],
+      },
+      {
+        id: 'HS-BLR-3',
+        name: 'Namma Metro Pink Line TBM Corridor (Shivajinagar–Dairy Circle)',
+        lat: 12.9601,
+        lng: 77.6028,
+        radiusMeters: 2400,
+        maxVelocityMmYr: -18.6,
+        maxCumulativeMm: -79.1,
+        affectedAreaKm2: 18.1,
+        priority: 'Elevated',
+        infrastructureRisk: 'Critical',
+        geophysicalContext:
+          'Localized construction dewatering and tunnel boring volume-loss gradients along underground metro station boxes in weathered saprolite.',
+        correlatedStationIds: ['BLR-04', 'BLR-05', 'BLR-08'],
+      },
+    ],
+  },
+  {
+    id: 'joshimath-himalayan-slope',
+    name: 'Joshimath Himalayan Slope Instability',
+    city: 'Joshimath',
+    country: 'India',
+    provenance: 'demonstration',
+    defaultMissionId: 'nisar-l',
+    satelliteSource: 'NISAR (L-Band SweepSAR, λ = 23.84 cm)',
+    orbitTrack: 'Descending Path 063 / Frame 102 (L-Band SBAS)',
+    incidenceAngleDeg: 38.5,
+    wavelengthCm: 23.84,
+    center: [30.5558, 79.566],
+    defaultZoom: 13,
+    monitoredAreaKm2: 118.4,
+    monitoringStart: EPOCH_DATES[0],
+    monitoringEnd: EPOCH_DATES[EPOCH_DATES.length - 1],
+    epochCount: EPOCH_DATES.length,
+    interferogramCount: 57,
+    processingStatus: 'Demonstration Baseline',
+    fileName: 'joshimath_nisar_lband_sbas_demo.h5',
+    fileFormat: 'HDF5 / MintPy L-Band SBAS Schema (Demonstration)',
+    fileSizeMb: 362.5,
+    geologicalSummary:
+      'Ancient glacial-fluvial landslide debris resting over fractured Vaikrita Group gneisses adjacent to the Main Central Thrust (MCT), experiencing downslope creep, subsurface aquifer piping, and Alaknanda river toe erosion.',
+    referencePointId: 'JSM-REF',
+    points: createPoints(JOSHIMATH_SEEDS, 38.5, 22),
+    interferograms: buildInterferogramNetwork(22, 0.85),
+    hotspots: [
+      {
+        id: 'HS-JSM-1',
+        name: 'Marwari JP Colony–Singhdhar Active Subsidence Sector',
+        lat: 30.5595,
+        lng: 79.5641,
+        radiusMeters: 950,
+        maxVelocityMmYr: -134.6,
+        maxCumulativeMm: -568.4,
+        affectedAreaKm2: 2.8,
+        priority: 'High Priority',
+        infrastructureRisk: 'Critical',
+        geophysicalContext:
+          'High-gradient slope displacement amplified by subsurface aquifer seepage outburst, steep glacial moraine surcharge, and lack of lined municipal drainage.',
+        correlatedStationIds: ['JSM-01', 'JSM-02', 'JSM-04'],
+      },
+      {
+        id: 'HS-JSM-2',
+        name: 'Gandhinagar–NH-7 & Ravigram Toe-Erosion Scarp',
+        lat: 30.5572,
+        lng: 79.5695,
+        radiusMeters: 1150,
+        maxVelocityMmYr: -96.2,
+        maxCumulativeMm: -402.1,
+        affectedAreaKm2: 4.1,
+        priority: 'High Priority',
+        infrastructureRisk: 'Critical',
+        geophysicalContext:
+          'Active basal undercutting by the Alaknanda–Dhauliganga confluence destabilizing lower town retaining structures and the NH-7 Badrinath highway bench.',
+        correlatedStationIds: ['JSM-03', 'JSM-05', 'JSM-06', 'JSM-10'],
+      },
+      {
+        id: 'HS-JSM-3',
+        name: 'Sunil–Auli Ropeway Upper Moraine Bench',
+        lat: 30.5463,
+        lng: 79.5628,
+        radiusMeters: 900,
+        maxVelocityMmYr: -54.8,
+        maxCumulativeMm: -224.5,
+        affectedAreaKm2: 2.5,
+        priority: 'Elevated',
+        infrastructureRisk: 'Moderate',
+        geophysicalContext:
+          'Monsoon pore-pressure infiltration accelerating creep across loose colluvial boulders above the upper town margin.',
+        correlatedStationIds: ['JSM-07', 'JSM-08', 'JSM-09'],
+      },
+    ],
+  },
+  {
+    id: 'mumbai-coastal-subsidence',
+    name: 'Mumbai Coastal & Reclaimed Bay Corridor',
+    city: 'Mumbai',
+    country: 'India',
+    provenance: 'demonstration',
+    defaultMissionId: 'nisar-s',
+    satelliteSource: 'NISAR (ISRO S-Band Payload, λ = 9.37 cm)',
+    orbitTrack: 'Ascending Path 128 / Frame 064 (PS-InSAR)',
+    incidenceAngleDeg: 38.5,
+    wavelengthCm: 9.37,
+    center: [19.035, 72.885],
+    defaultZoom: 11,
+    monitoredAreaKm2: 964.5,
+    monitoringStart: EPOCH_DATES[0],
+    monitoringEnd: EPOCH_DATES[EPOCH_DATES.length - 1],
+    epochCount: EPOCH_DATES.length,
+    interferogramCount: 57,
+    processingStatus: 'Demonstration Baseline',
+    fileName: 'mumbai_nisar_sband_psinsar_demo.h5',
+    fileFormat: 'HDF5 / MintPy PS-InSAR Schema (Demonstration)',
+    fileSizeMb: 492.0,
+    geologicalSummary:
+      'Seven-island Deccan Basalt bedrock framework linked by historic and modern intertidal marine clay reclamations experiencing primary/secondary consolidation and high-rise surcharge settlement.',
+    referencePointId: 'MUM-REF',
+    points: createPoints(MUMBAI_SEEDS, 38.5, 33),
+    interferograms: buildInterferogramNetwork(33, 0.92),
+    hotspots: [
+      {
+        id: 'HS-MUM-1',
+        name: 'Navi Mumbai Airport (Ulwe) Reclaimed Platform',
+        lat: 18.9902,
+        lng: 73.0695,
+        radiusMeters: 2800,
+        maxVelocityMmYr: -34.2,
+        maxCumulativeMm: -146.5,
+        affectedAreaKm2: 24.6,
+        priority: 'High Priority',
+        infrastructureRisk: 'Critical',
+        geophysicalContext:
+          'Active geotechnical consolidation of freshly engineered rockfill over soft Holocene Panvel Creek marine clay.',
+        correlatedStationIds: ['MUM-02'],
+      },
+      {
+        id: 'HS-MUM-2',
+        name: 'BKC–Mahim–Mithi Estuarine Reclamation Basin',
+        lat: 19.0542,
+        lng: 72.8576,
+        radiusMeters: 2600,
+        maxVelocityMmYr: -24.6,
+        maxCumulativeMm: -102.8,
+        affectedAreaKm2: 21.2,
+        priority: 'High Priority',
+        infrastructureRisk: 'Critical',
+        geophysicalContext:
+          'Soft estuarine clay compaction beneath high-density BKC commercial towers and major subterranean transit excavations.',
+        correlatedStationIds: ['MUM-01', 'MUM-05'],
+      },
+      {
+        id: 'HS-MUM-3',
+        name: 'Worli–Back Bay Coastal Road & Metro-3 Corridor',
+        lat: 18.9678,
+        lng: 72.8194,
+        radiusMeters: 2900,
+        maxVelocityMmYr: -19.8,
+        maxCumulativeMm: -81.4,
+        affectedAreaKm2: 26.4,
+        priority: 'Elevated',
+        infrastructureRisk: 'Critical',
+        geophysicalContext:
+          'Differential settlement along western marine reclamation seawalls, newly placed coastal road fill, and Aqua Line deep excavations.',
+        correlatedStationIds: ['MUM-03', 'MUM-04', 'MUM-09'],
+      },
+    ],
+  },
+  {
     id: 'jakarta-basin',
-    name: 'Jakarta Metropolitan Basin',
+    name: 'Jakarta Metropolitan Basin (Global Reference)',
     city: 'Jakarta',
     country: 'Indonesia',
     provenance: 'demonstration',
-    satelliteSource: 'Sentinel-1A/B IW (C-band, 5.55 cm)',
+    defaultMissionId: 'sentinel1-c',
+    satelliteSource: 'Sentinel-1A/B (IW SLC C-Band, λ = 5.55 cm)',
     orbitTrack: 'Ascending Track 098 / Frame 1165',
     incidenceAngleDeg: 38.4,
     wavelengthCm: 5.55,
@@ -221,7 +535,7 @@ export const INITIAL_REGIONS: RegionDataset[] = [
     monitoringStart: EPOCH_DATES[0],
     monitoringEnd: EPOCH_DATES[EPOCH_DATES.length - 1],
     epochCount: EPOCH_DATES.length,
-    interferogramCount: 84,
+    interferogramCount: 57,
     processingStatus: 'Demonstration Baseline',
     fileName: 'jakarta_s1_asc098_demo_mintpy.h5',
     fileFormat: 'HDF5 / MintPy SBAS Schema (Demonstration)',
@@ -230,6 +544,7 @@ export const INITIAL_REGIONS: RegionDataset[] = [
       'Quaternary alluvial and marine clay deposits subject to deep aquifer groundwater extraction and coastal infrastructure loading across North Jakarta.',
     referencePointId: 'JKT-16',
     points: createPoints(JAKARTA_SEEDS, 38.4, 1),
+    interferograms: buildInterferogramNetwork(1, 0.89),
     hotspots: [
       {
         id: 'HS-JKT-1',
@@ -241,22 +556,13 @@ export const INITIAL_REGIONS: RegionDataset[] = [
         maxCumulativeMm: -446.8,
         affectedAreaKm2: 36.2,
         priority: 'High Priority',
-        geophysicalContext: 'Intensive deep aquifer depletion combined with Holocene marine clay consolidation behind coastal flood defenses.',
+        infrastructureRisk: 'Critical',
+        geophysicalContext:
+          'Intensive deep aquifer depletion combined with Holocene marine clay consolidation behind coastal flood defenses.',
+        correlatedStationIds: ['JKT-01', 'JKT-02'],
       },
       {
         id: 'HS-JKT-2',
-        name: 'Cengkareng–PIK Industrial Sector',
-        lat: -6.1288,
-        lng: 106.7380,
-        radiusMeters: 2900,
-        maxVelocityMmYr: -86.2,
-        maxCumulativeMm: -332.1,
-        affectedAreaKm2: 26.4,
-        priority: 'Elevated',
-        geophysicalContext: 'Industrial groundwater pumping and compressible reclaimed coastal plain deposits.',
-      },
-      {
-        id: 'HS-JKT-3',
         name: 'Tanjung Priok–Marunda Port Corridor',
         lat: -6.1035,
         lng: 106.9206,
@@ -265,17 +571,20 @@ export const INITIAL_REGIONS: RegionDataset[] = [
         maxCumulativeMm: -311.5,
         affectedAreaKm2: 29.8,
         priority: 'Elevated',
+        infrastructureRisk: 'Critical',
         geophysicalContext: 'Port terminal surcharge loading over soft coastal estuarine sediments.',
+        correlatedStationIds: ['JKT-05', 'JKT-09'],
       },
     ],
   },
   {
     id: 'mexico-city-basin',
-    name: 'Mexico City Lacustrine Basin',
+    name: 'Mexico City Lacustrine Basin (Global Reference)',
     city: 'Mexico City',
     country: 'Mexico',
     provenance: 'demonstration',
-    satelliteSource: 'Sentinel-1A/B IW (C-band, 5.55 cm)',
+    defaultMissionId: 'sentinel1-c',
+    satelliteSource: 'Sentinel-1A/B (IW SLC C-Band, λ = 5.55 cm)',
     orbitTrack: 'Descending Track 143 / Frame 526',
     incidenceAngleDeg: 39.2,
     wavelengthCm: 5.55,
@@ -285,7 +594,7 @@ export const INITIAL_REGIONS: RegionDataset[] = [
     monitoringStart: EPOCH_DATES[0],
     monitoringEnd: EPOCH_DATES[EPOCH_DATES.length - 1],
     epochCount: EPOCH_DATES.length,
-    interferogramCount: 92,
+    interferogramCount: 57,
     processingStatus: 'Demonstration Baseline',
     fileName: 'cdmx_s1_dsc143_demo_mintpy.h5',
     fileFormat: 'HDF5 / MintPy SBAS Schema (Demonstration)',
@@ -294,6 +603,7 @@ export const INITIAL_REGIONS: RegionDataset[] = [
       'Former Lake Texcoco high-porosity volcanic clay aquitard undergoing sustained pore-pressure reduction and inelastic compaction.',
     referencePointId: 'MEX-14',
     points: createPoints(MEXICO_CITY_SEEDS, 39.2, 2),
+    interferograms: buildInterferogramNetwork(2, 0.88),
     hotspots: [
       {
         id: 'HS-MEX-1',
@@ -305,7 +615,10 @@ export const INITIAL_REGIONS: RegionDataset[] = [
         maxCumulativeMm: -762.4,
         affectedAreaKm2: 55.4,
         priority: 'High Priority',
-        geophysicalContext: 'Thick lacustrine montmorillonite clay consolidation driven by regional aquifer overdraft.',
+        infrastructureRisk: 'Critical',
+        geophysicalContext:
+          'Thick lacustrine montmorillonite clay consolidation driven by regional aquifer overdraft.',
+        correlatedStationIds: ['MEX-01', 'MEX-02'],
       },
       {
         id: 'HS-MEX-2',
@@ -317,187 +630,10 @@ export const INITIAL_REGIONS: RegionDataset[] = [
         maxCumulativeMm: -578.0,
         affectedAreaKm2: 40.7,
         priority: 'High Priority',
-        geophysicalContext: 'Sharp transition between rigid volcanic foothills and compressible lakebed clays creating high horizontal strain gradients.',
-      },
-      {
-        id: 'HS-MEX-3',
-        name: 'Historic Zocalo Basin Center',
-        lat: 19.4326,
-        lng: -99.1332,
-        radiusMeters: 2600,
-        maxVelocityMmYr: -88.4,
-        maxCumulativeMm: -341.2,
-        affectedAreaKm2: 21.2,
-        priority: 'Elevated',
-        geophysicalContext: 'Ongoing consolidation beneath historic masonry urban core.',
-      },
-    ],
-  },
-  {
-    id: 'sf-bay-silicon-valley',
-    name: 'San Francisco Bay & Silicon Valley',
-    city: 'San Francisco',
-    country: 'USA',
-    provenance: 'demonstration',
-    satelliteSource: 'Sentinel-1A IW (C-band, 5.55 cm)',
-    orbitTrack: 'Descending Track 042 / Frame 467',
-    incidenceAngleDeg: 36.8,
-    wavelengthCm: 5.55,
-    center: [37.645, -122.24],
-    defaultZoom: 10,
-    monitoredAreaKm2: 1840.5,
-    monitoringStart: EPOCH_DATES[0],
-    monitoringEnd: EPOCH_DATES[EPOCH_DATES.length - 1],
-    epochCount: EPOCH_DATES.length,
-    interferogramCount: 78,
-    processingStatus: 'Demonstration Baseline',
-    fileName: 'sfbay_s1_dsc042_demo_mintpy.h5',
-    fileFormat: 'HDF5 / MintPy SBAS Schema (Demonstration)',
-    fileSizeMb: 486.0,
-    geologicalSummary:
-      'Holocene Bay Mud and engineered coastal landfills experiencing localized consolidation alongside seasonal elastic aquifer cycling in Santa Clara Valley.',
-    referencePointId: 'SFB-14',
-    points: createPoints(SF_BAY_SEEDS, 36.8, 3),
-    hotspots: [
-      {
-        id: 'HS-SFB-1',
-        name: 'Treasure Island & Mission Bay Engineered Fill',
-        lat: 37.7960,
-        lng: -122.3808,
-        radiusMeters: 2800,
-        maxVelocityMmYr: -19.8,
-        maxCumulativeMm: -78.4,
-        affectedAreaKm2: 24.6,
-        priority: 'Moderate',
-        geophysicalContext: 'Secondary compression of hydraulic sand fill overlying soft Holocene Bay Mud.',
-      },
-      {
-        id: 'HS-SFB-2',
-        name: 'SFO–Foster City Perimeter Levee',
-        lat: 37.5899,
-        lng: -122.3250,
-        radiusMeters: 3500,
-        maxVelocityMmYr: -15.6,
-        maxCumulativeMm: -61.8,
-        affectedAreaKm2: 38.4,
-        priority: 'Moderate',
-        geophysicalContext: 'Reclaimed tidal marsh consolidation relevant to long-term coastal flood exposure modeling.',
-      },
-      {
-        id: 'HS-SFB-3',
-        name: 'Santa Clara Valley Elastic Aquifer Zone',
-        lat: 37.3826,
-        lng: -121.9949,
-        radiusMeters: 4200,
-        maxVelocityMmYr: 3.8,
-        maxCumulativeMm: 16.5,
-        affectedAreaKm2: 55.2,
-        priority: 'Low',
-        geophysicalContext: 'Managed groundwater recharge producing net minor uplift with prominent +/-8 mm seasonal oscillation.',
-      },
-    ],
-  },
-  {
-    id: 'venice-lagoon',
-    name: 'Venice Lagoon & Mestre Corridor',
-    city: 'Venice',
-    country: 'Italy',
-    provenance: 'demonstration',
-    satelliteSource: 'Sentinel-1A/B + COSMO-SkyMed Reference Profile',
-    orbitTrack: 'Ascending Track 117 / Frame 144',
-    incidenceAngleDeg: 34.5,
-    wavelengthCm: 5.55,
-    center: [45.438, 12.318],
-    defaultZoom: 11,
-    monitoredAreaKm2: 550.2,
-    monitoringStart: EPOCH_DATES[0],
-    monitoringEnd: EPOCH_DATES[EPOCH_DATES.length - 1],
-    epochCount: EPOCH_DATES.length,
-    interferogramCount: 88,
-    processingStatus: 'Demonstration Baseline',
-    fileName: 'venice_s1_asc117_demo_mintpy.h5',
-    fileFormat: 'HDF5 / MintPy SBAS Schema (Demonstration)',
-    fileSizeMb: 324.8,
-    geologicalSummary:
-      'Northern Adriatic alluvial lagoon exhibiting millimetric natural compaction with higher localized rates along barrier islands and recent fill margins.',
-    referencePointId: 'VCE-13',
-    points: createPoints(VENICE_SEEDS, 34.5, 4),
-    hotspots: [
-      {
-        id: 'HS-VCE-1',
-        name: 'Chioggia–Malamocco Barrier Margin',
-        lat: 45.2824,
-        lng: 12.2984,
-        radiusMeters: 3400,
-        maxVelocityMmYr: -13.2,
-        maxCumulativeMm: -53.0,
-        affectedAreaKm2: 36.0,
-        priority: 'Moderate',
-        geophysicalContext: 'Natural consolidation of young Holocene lagoon-edge sediments and coastal inlet structures.',
-      },
-      {
-        id: 'HS-VCE-2',
-        name: 'Tronchetto & Maritime Port Margin',
-        lat: 45.4414,
-        lng: 12.3065,
-        radiusMeters: 1800,
-        maxVelocityMmYr: -9.8,
-        maxCumulativeMm: -39.4,
-        affectedAreaKm2: 10.2,
-        priority: 'Moderate',
-        geophysicalContext: 'Localized differential settlement on 20th-century artificial island fill relative to historic timber-pile core.',
-      },
-    ],
-  },
-  {
-    id: 'houston-galveston',
-    name: 'Houston–Galveston Coastal Corridor',
-    city: 'Houston',
-    country: 'USA',
-    provenance: 'demonstration',
-    satelliteSource: 'Sentinel-1A IW (C-band, 5.55 cm)',
-    orbitTrack: 'Ascending Track 034 / Frame 092',
-    incidenceAngleDeg: 37.9,
-    wavelengthCm: 5.55,
-    center: [29.775, -95.485],
-    defaultZoom: 10,
-    monitoredAreaKm2: 2410.0,
-    monitoringStart: EPOCH_DATES[0],
-    monitoringEnd: EPOCH_DATES[EPOCH_DATES.length - 1],
-    epochCount: EPOCH_DATES.length,
-    interferogramCount: 80,
-    processingStatus: 'Demonstration Baseline',
-    fileName: 'houston_s1_asc034_demo_mintpy.h5',
-    fileFormat: 'HDF5 / MintPy SBAS Schema (Demonstration)',
-    fileSizeMb: 512.4,
-    geologicalSummary:
-      'Chicot and Evangeline aquifer-system clay compaction in northwest suburban corridors intersected by active Gulf Coast growth faults.',
-    referencePointId: 'HOU-14',
-    points: createPoints(HOUSTON_SEEDS, 37.9, 5),
-    hotspots: [
-      {
-        id: 'HS-HOU-1',
-        name: 'Katy–Jersey Village Aquifer Bowl',
-        lat: 29.8368,
-        lng: -95.6938,
-        radiusMeters: 5200,
-        maxVelocityMmYr: -31.4,
-        maxCumulativeMm: -126.5,
-        affectedAreaKm2: 84.9,
-        priority: 'Elevated',
-        geophysicalContext: 'Ongoing Chicot/Evangeline groundwater withdrawal causing inelastic clay bed compaction across rapidly urbanizing northwest Harris County.',
-      },
-      {
-        id: 'HS-HOU-2',
-        name: 'Long Point Active Growth Fault Corridor',
-        lat: 29.7985,
-        lng: -95.5242,
-        radiusMeters: 2800,
-        maxVelocityMmYr: -17.9,
-        maxCumulativeMm: -72.1,
-        affectedAreaKm2: 24.6,
-        priority: 'Moderate',
-        geophysicalContext: 'Differential aseismic creep across the Long Point–Eureka Heights fault trace.',
+        infrastructureRisk: 'Critical',
+        geophysicalContext:
+          'Sharp transition between rigid volcanic foothills and compressible lakebed clays creating high horizontal strain gradients.',
+        correlatedStationIds: ['MEX-03', 'MEX-05'],
       },
     ],
   },
@@ -508,14 +644,14 @@ export const INSAR_WORKFLOW_STAGES: WorkflowStage[] = [
     step: 1,
     id: 'sar-acquisition',
     title: 'SAR Data Acquisition',
-    mintpyModule: 'prep_hyp3.py / prep_aria.py',
-    inputProduct: 'Sentinel-1 IW SLC Stack (VV Polarization)',
+    mintpyModule: 'prep_isce.py / prep_hyp3.py',
+    inputProduct: 'NISAR L/S-Band, EOS-04 MRS, or Sentinel-1 IW SLC Stack',
     outputProduct: 'Coregistered SLC Burst Archive',
     equation: 'R(t) = c · τ(t) / 2',
     scientificExplanation:
-      'Spaceborne Synthetic Aperture Radar transmits coherent microwave pulses (C-band, λ = 5.55 cm for Sentinel-1) along a repeat-pass sun-synchronous orbit. Each pixel records both backscatter amplitude and radar phase proportional to two-way sensor-to-target slant range.',
+      'Spaceborne Synthetic Aperture Radar transmits coherent microwave pulses (L-band 23.8 cm for NISAR, C-band 5.6 cm for EOS-04/RISAT-1A and Sentinel-1) along a repeat-pass sun-synchronous orbit. Each pixel records backscatter amplitude and phase proportional to two-way slant range.',
     qualityMetric: 'Perpendicular Baseline |B⊥| < 200 m',
-    typicalDuration: '12–18 min (ASF HyP3 / ARIA ingest)',
+    typicalDuration: '12–18 min (ISCE3 / NRSC Bhoonidhi / ASF HyP3)',
   },
   {
     step: 2,
@@ -526,9 +662,9 @@ export const INSAR_WORKFLOW_STAGES: WorkflowStage[] = [
     outputProduct: 'ifgramStack.h5 (Wrapped Phase & Coherence)',
     equation: 'Δφ = φ_def + φ_topo + φ_atm + φ_orb + φ_noise (mod 2π)',
     scientificExplanation:
-      'Complex conjugate multiplication of two coregistered SAR scenes yields an interferogram whose phase difference captures ground motion, topography, atmospheric delay, and orbital ramps. Topographic phase is removed using a high-resolution DEM (Copernicus GLO-30 / SRTM).',
-    qualityMetric: 'Spatial Coherence γ̄ ≥ 0.65 across urban blocks',
-    typicalDuration: '8–14 min per 80-pair SBAS network',
+      'Complex conjugate multiplication of coregistered SAR scenes yields an interferogram capturing surface motion, topographic phase (removed via CartoDEM / Copernicus GLO-30), tropospheric APS delay, and orbital ramps.',
+    qualityMetric: 'Spatial Coherence γ̄ ≥ 0.65 across urban & slope blocks',
+    typicalDuration: '8–14 min per SBAS network',
   },
   {
     step: 3,
@@ -539,60 +675,60 @@ export const INSAR_WORKFLOW_STAGES: WorkflowStage[] = [
     outputProduct: 'Continuous Unwrapped Phase Stack',
     equation: 'φ_unw(x,y) = φ_wrap(x,y) + 2π · k(x,y),  k ∈ ℤ',
     scientificExplanation:
-      'Because radar phase wraps every half-wavelength (2.77 cm for C-band), SNAPHU or MCF resolves integer 2π ambiguities across coherent scatterers. MintPy then repairs residual unwrapping jumps using connected-component bridging and triangular phase-closure checks.',
+      'Because radar phase wraps every half-wavelength (11.9 cm for NISAR L-band; 2.8 cm for EOS-04 C-band), SNAPHU resolves integer 2π ambiguities across coherent scatterers. MintPy repairs residual jumps via connected-component bridging and triangular phase closure.',
     qualityMetric: 'Zero Closure Phase Triplets > 94%',
     typicalDuration: '4–7 min (bridging + phase_closure)',
   },
   {
     step: 4,
     id: 'atmospheric-correction',
-    title: 'Atmospheric & Topographic Correction',
+    title: 'Atmospheric Phase Screen (APS) & DEM Residual',
     mintpyModule: 'correct_tropo.py / correct_topography.py',
-    inputProduct: 'Raw Inverted Time-Series + ERA5 Reanalysis',
+    inputProduct: 'Raw Inverted Time-Series + ERA5 / GACOS Weather Model',
     outputProduct: 'timeseries_ERA5_demErr.h5',
-    equation: 'φ_clean = φ_raw − φ_tropo(ERA5) − φ_ramp − K_topo · Δz',
+    equation: 'φ_clean = φ_raw − φ_APS(ERA5/GACOS) − φ_ramp − K_topo · Δz',
     scientificExplanation:
-      'Tropospheric water vapor and pressure gradients introduce centimeter-scale phase delays that mimic ground motion. MintPy integrates PyAPS with ECMWF ERA5 weather reanalysis models, removes residual orbital phase ramps, and estimates DEM elevation errors.',
-    qualityMetric: 'Tropospheric RMS Reduction: 35–58%',
+      'Monsoon tropospheric water vapor and Himalayan elevation-stratified delays introduce centimeter-scale phase artifacts. MintPy removes APS via PyAPS (ECMWF ERA5) or GACOS, removes orbital phase ramps, and estimates DEM elevation residuals (Δz).',
+    qualityMetric: 'APS Tropospheric RMS Reduction: 38–62%',
     typicalDuration: '3–6 min (ERA5 delay integration)',
   },
   {
     step: 5,
     id: 'timeseries-analysis',
-    title: 'SBAS Time-Series Inversion',
+    title: 'PS-InSAR / SBAS Time-Series Inversion',
     mintpyModule: 'invert_network.py / reference_point.py',
     inputProduct: 'Redundant Unwrapped Network Stack',
     outputProduct: 'timeseries.h5 & temporalCoherence.h5',
     equation: 'd̂ = (Aᵀ W A)⁻¹ Aᵀ W Δφ_unw',
     scientificExplanation:
-      'MintPy solves an overdetermined weighted least-squares inversion across the redundant interferogram network relative to a stable bedrock reference point. Temporal coherence is computed from phase inversion residuals to mask unreliable pixels.',
+      'MintPy solves an overdetermined weighted least-squares inversion across the redundant interferogram network relative to a stable Survey of India / bedrock GNSS reference point, masking pixels below temporal coherence γ_temp.',
     qualityMetric: 'Temporal Coherence γ_temp ≥ 0.70',
     typicalDuration: '2–5 min (var-weighted WLS)',
   },
   {
     step: 6,
     id: 'velocity-estimation',
-    title: 'Velocity & Projection Estimation',
+    title: 'Linear + Seasonal Velocity Decomposition',
     mintpyModule: 'timeseries2velocity.py',
-    inputProduct: 'Corrected Time-Series Displacement Cube',
-    outputProduct: 'velocity.h5 (LOS & Vertical mm/yr)',
-    equation: 'v_vert ≈ v_LOS / cos(θ_inc)   (assuming negligible horizontal motion)',
+    inputProduct: 'APS-Corrected Time-Series Displacement Cube',
+    outputProduct: 'velocity.h5 (v_LOS, ±σ, Seasonal Amplitude)',
+    equation: 'd_LOS(t) = v_LOS · t + A · sin(2πt + φ) + c,   v_vert ≈ v_LOS / cos(θ)',
     scientificExplanation:
-      'Linear regression (with optional annual/semi-annual seasonal harmonics and step functions) fits mean Line-of-Sight displacement velocity and formal standard deviation per pixel. Vertical velocity is approximated via incidence angle cos(θ) projection when horizontal motion is minor.',
-    qualityMetric: 'Velocity Std Error σ_v < 1.8 mm/yr',
+      'Decomposes each Persistent Scatterer trajectory into secular linear velocity (mm/yr ± σ) and annual sinusoidal seasonal cycling (e.g., monsoon aquifer recharge vs. summer extraction) to isolate irreversible inelastic subsidence.',
+    qualityMetric: 'Velocity Uncertainty σ_v < 2.0 mm/yr',
     typicalDuration: '< 1 min',
   },
   {
     step: 7,
     id: 'deformation-visualization',
-    title: 'Deformation Visualization & Intelligence',
-    mintpyModule: 'save_kmz.py / save_gdal.py / GEOINSIGHT UI',
+    title: 'Geospatial Visualization & ISRO/NDMA Intelligence',
+    mintpyModule: 'save_gdal.py / save_kmz.py / GEOINSIGHT Workbench',
     inputProduct: 'velocity.h5, timeseries.h5, geometryRadar.h5',
-    outputProduct: 'GeoTIFF, GeoJSON, Interactive Maps & 3D Mesh',
-    equation: 'Geo-referenced PS/SBAS Grids + AI Anomaly Diagnostics',
+    outputProduct: 'GeoJSON, CSV, 3D Urban Mesh & ISRO/NDMA Assessment',
+    equation: 'PS-InSAR Risk Classification + Multi-Hazard Briefing',
     scientificExplanation:
-      'Geocoded displacement products are exported via GDAL/Rasterio/GeoPandas into web-ready spatial layers, comparative multi-station time-series charts, 3D urban elevation meshes, and AI-assisted hotspot priority assessments for decision support.',
-    qualityMetric: 'WGS84 EPSG:4326 Geocoding Accuracy < 15 m',
+      'Geocoded displacement cubes are exported into WGS84 GeoJSON/CSV tables, interactive satellite maps, 3D structural deformation models, and structured ISRO/NDMA-style disaster-management briefings for field validation.',
+    qualityMetric: 'WGS84 EPSG:4326 Geocoding Accuracy < 10 m',
     typicalDuration: 'Real-time interactive rendering',
   },
 ];
@@ -604,21 +740,38 @@ export function computeRegionSummary(region: RegionDataset) {
     return {
       maxCumulativeMm: 0,
       maxSubsidenceVelMmYr: 0,
+      maxSubsidenceLosVelMmYr: 0,
       avgVelocityMmYr: 0,
       avgCoherence: 0,
+      meanCoherence: 0,
+      avgUncertaintyMmYr: 0,
+      criticalCount: 0,
+      moderateCount: 0,
+      stableCount: 0,
       hotspotCount: region.hotspots.length,
     };
   }
   const minVel = Math.min(...pts.map((p) => p.velocityVerticalMmYr));
+  const minLosVel = Math.min(...pts.map((p) => p.velocityLosMmYr));
   const minCum = Math.min(...pts.map((p) => p.cumulativeVerticalMm));
   const avgVel = pts.reduce((acc, p) => acc + p.velocityVerticalMmYr, 0) / count;
   const avgCoh = pts.reduce((acc, p) => acc + p.temporalCoherence, 0) / count;
+  const avgSigma = pts.reduce((acc, p) => acc + p.velocityUncertaintyMmYr, 0) / count;
+  const criticalCount = pts.filter((p) => p.infrastructureRisk === 'Critical').length;
+  const moderateCount = pts.filter((p) => p.infrastructureRisk === 'Moderate').length;
+  const stableCount = pts.filter((p) => p.infrastructureRisk === 'Stable').length;
 
   return {
     maxCumulativeMm: Number(minCum.toFixed(1)),
     maxSubsidenceVelMmYr: Number(minVel.toFixed(1)),
+    maxSubsidenceLosVelMmYr: Number(minLosVel.toFixed(1)),
     avgVelocityMmYr: Number(avgVel.toFixed(1)),
     avgCoherence: Number(avgCoh.toFixed(3)),
+    meanCoherence: Number(avgCoh.toFixed(3)),
+    avgUncertaintyMmYr: Number(avgSigma.toFixed(2)),
+    criticalCount,
+    moderateCount,
+    stableCount,
     hotspotCount: region.hotspots.length,
   };
 }

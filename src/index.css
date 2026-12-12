@@ -68,8 +68,59 @@
   animation: radar-sweep 8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
+@keyframes sar-wave-expand {
+  0% {
+    transform: scale(0.72);
+    opacity: 0.72;
+  }
+  70% {
+    opacity: 0.22;
+  }
+  100% {
+    transform: scale(2.15);
+    opacity: 0;
+  }
+}
+
+.sar-wave-ring {
+  animation: sar-wave-expand 3.2s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.sar-wave-ring-delay-1 {
+  animation: sar-wave-expand 3.2s cubic-bezier(0.16, 1, 0.3, 1) 1.05s infinite;
+}
+
+.sar-wave-ring-delay-2 {
+  animation: sar-wave-expand 3.2s cubic-bezier(0.16, 1, 0.3, 1) 2.1s infinite;
+}
+
+@keyframes orbital-swath-sweep {
+  0% {
+    transform: translateY(-12vh);
+    opacity: 0;
+  }
+  10% {
+    opacity: 0.85;
+  }
+  88% {
+    opacity: 0.75;
+  }
+  100% {
+    transform: translateY(108vh);
+    opacity: 0;
+  }
+}
+
+.orbital-swath-line {
+  animation: orbital-swath-sweep 4.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .radar-scan-line {
+  .radar-scan-line,
+  .sar-wave-ring,
+  .sar-wave-ring-delay-1,
+  .sar-wave-ring-delay-2,
+  .orbital-swath-line {
     animation: none;
     display: none;
   }
