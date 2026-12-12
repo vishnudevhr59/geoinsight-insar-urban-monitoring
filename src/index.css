@@ -1,0 +1,117 @@
+@import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
+
+@layer base {
+  :root {
+    --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-body: 'DM Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  body {
+    font-family: var(--font-body);
+    background-color: #060B14;
+    color: #E2E8F0;
+    letter-spacing: 0.008em;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom precision dark scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #070D19;
+}
+::-webkit-scrollbar-thumb {
+  background: #1E2E48;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #2C4366;
+}
+
+/* Subtle orbital radar sweep animation */
+@keyframes radar-sweep {
+  0% {
+    transform: translateY(-100%);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.55;
+  }
+  85% {
+    opacity: 0.55;
+  }
+  100% {
+    transform: translateY(1000%);
+    opacity: 0;
+  }
+}
+
+.radar-scan-line {
+  animation: radar-sweep 8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .radar-scan-line {
+    animation: none;
+    display: none;
+  }
+}
+
+/* Leaflet dark geospatial integration */
+.leaflet-container {
+  background: #060B14 !important;
+  font-family: var(--font-body) !important;
+}
+
+.leaflet-popup-content-wrapper,
+.leaflet-popup-tip {
+  background: #0D1628 !important;
+  color: #E2E8F0 !important;
+  border: 1px solid #1E2E48 !important;
+  border-radius: 8px !important;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55) !important;
+}
+
+.leaflet-popup-close-button {
+  color: #94A3B8 !important;
+}
+.leaflet-popup-close-button:hover {
+  color: #22D3EE !important;
+}
+
+.leaflet-control-zoom a {
+  background-color: #0D1628 !important;
+  color: #CBD5E1 !important;
+  border-color: #1E2E48 !important;
+}
+.leaflet-control-zoom a:hover {
+  background-color: #16233D !important;
+  color: #22D3EE !important;
+}
+
+.leaflet-control-attribution {
+  background: rgba(6, 11, 20, 0.78) !important;
+  color: #64748B !important;
+  font-size: 10px !important;
+}
+.leaflet-control-attribution a {
+  color: #94A3B8 !important;
+}

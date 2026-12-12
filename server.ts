@@ -1,0 +1,361 @@
+import express from 'express';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import dotenv from 'dotenv';
+import { GoogleGenAI, Type } from '@google/genai';
+
+dotenv.config();
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT) || 3000;
+const MINTPY_BACKEND_URL = (process.env.MINTPY_BACKEND_URL || '').trim().replace(/\/+$/, '');
+
+function getGeminiClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    throw new Error('GEMINI_API_KEY is not configured in server environment secrets.');
+  }
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+async function createServer() {
+  const app = express();
+  app.use(express.json({ limit: '4mb' }));
+
+  // 1. MintPy Backend Connectivity Status (honest reporting — never fakes MintPy execution)
+  app.get('/api/mintpy/status', async (_req, res) => {
+    if (!MINTPY_BACKEND_URL) {
+      return res.json({
+        connected: false,
+        mintpyInstalled: false,
+        mode: 'demonstration',
+        backendUrl: null,
+        engine: 'Built-in Demonstration Mode (No Python MintPy Server Connected)',
+        message:
+          'MINTPY_BACKEND_URL is not configured. Processing runs use transparent Demonstration Mode and do not claim live MintPy execution.',
+      });
+    }
+
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 3000);
+      const upstream = await fetch(`${MINTPY_BACKEND_URL}/health`, {
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+
+      if (!upstream.ok) {
+        throw new Error(`HTTP ${upstream.status}`);
+      }
+      const data = (await upstream.json()) as Record<string, unknown>;
+      return res.json({
+        connected: true,
+        mintpyInstalled: Boolean(data.mintpy_installed),
+        mode: data.mintpy_installed ? 'live_mintpy' : 'demonstration',
+        backendUrl: MINTPY_BACKEND_URL,
+        engine: data.mintpy_installed
+          ? `Connected Python FastAPI + MintPy ${String(data.mintpy_version || '')}`.trim()
+          : 'Connected Python FastAPI (MintPy package not installed on host)',
+        message: data.mintpy_installed
+          ? 'Live MintPy processing backend connected.'
+          : 'Python backend reachable, but MintPy is not installed; falling back to Demonstration Mode.',
+      });
+    } catch (err) {
+      return res.json({
+        connected: false,
+        mintpyInstalled: false,
+        mode: 'demonstration',
+        backendUrl: MINTPY_BACKEND_URL,
+        engine: 'Demonstration Mode (Python MintPy Backend Unreachable)',
+        message: `Could not reach configured MintPy backend (${err instanceof Error ? err.message : 'connection failed'}). Operating in clearly labelled Demonstration Mode.`,
+      });
+    }
+  });
+
+  // 2. MintPy Pipeline Runner (proxies to real FastAPI MintPy if available, else returns honest Demonstration trace)
+  app.post('/api/mintpy/run', async (req, res) => {
+    const config = req.body as {
+      regionId?: string;
+      regionName?: string;
+      datasetName?: string;
+      referencePoint?: { id: string; lat: number; lng: number };
+      troposphericMethod?: string;
+      inversionWeight?: string;
+      unwrapCorrection?: string;
+      coherenceThreshold?: number;
+      deramp?: string;
+      topographicResidual?: boolean;
+    };
+
+    if (MINTPY_BACKEND_URL) {
+      try {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 12000);
+        const upstream = await fetch(`${MINTPY_BACKEND_URL}/api/v1/mintpy/process`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(config),
+          signal: controller.signal,
+        });
+        clearTimeout(timeout);
+        if (upstream.ok) {
+          const payload = await upstream.json();
+          return res.json({
+            mode: 'live_mintpy',
+            executedByMintPy: true,
+            ...payload,
+          });
+        }
+      } catch {
+        // Fall through cleanly to explicitly labelled demonstration trace
+      }
+    }
+
+    const refLat = config.referencePoint?.lat?.toFixed(4) ?? '0.0000';
+    const refLng = config.referencePoint?.lng?.toFixed(4) ?? '0.0000';
+    const tropo = config.troposphericMethod || 'pyaps_ERA5';
+    const weight = config.inversionWeight || 'var';
+    const unwrap = config.unwrapCorrection || 'bridging+phase_closure';
+    const cohThresh = typeof config.coherenceThreshold === 'number' ? config.coherenceThreshold : 0.7;
+    const deramp = config.deramp || 'linear';
+    const topo = config.topographicResidual !== false ? 'yes' : 'no';
+
+    const cfgText = [
+      `# MintPy smallbaselineApp.cfg (Generated by GEOINSIGHT AI)`,
+      `# Target Region: ${config.regionName || 'Selected Urban Basin'}`,
+      `mintpy.load.processor                 = hyp3`,
+      `mintpy.network.coherenceBased         = yes`,
+      `mintpy.network.minCoherence           = ${cohThresh.toFixed(2)}`,
+      `mintpy.reference.lalo                 = ${refLat}, ${refLng}`,
+      `mintpy.unwrapError.method             = ${unwrap}`,
+      `mintpy.networkInversion.weightFunc    = ${weight}`,
+      `mintpy.networkInversion.minTempCoh    = ${cohThresh.toFixed(2)}`,
+      `mintpy.troposphericDelay.method       = ${tropo}`,
+      `mintpy.deramp                         = ${deramp}`,
+      `mintpy.topographicResidual            = ${topo}`,
+      `mintpy.velocity.startDate             = auto`,
+      `mintpy.velocity.endDate               = auto`,
+    ].join('\n');
+
+    const now = new Date();
+    const fmt = (offsetSec: number) =>
+      new Date(now.getTime() + offsetSec * 1000).toISOString().split('T')[1].slice(0, 8);
+
+    const logs = [
+      `[${fmt(0)}] [DEMONSTRATION MODE] Local MintPy Python runtime not connected; executing scientific workflow simulation.`,
+      `[${fmt(1)}] [INFO] Loaded dataset metadata: ${config.datasetName || 'Demonstration InSAR Stack'}`,
+      `[${fmt(2)}] [STEP 1/7] modify_network.py — coherence threshold >= ${cohThresh.toFixed(2)} applied (demonstration stack validated).`,
+      `[${fmt(3)}] [STEP 2/7] reference_point.py — reference anchor locked at (${refLat}, ${refLng}) [${config.referencePoint?.id || 'REF-01'}].`,
+      `[${fmt(4)}] [STEP 3/7] correct_unwrap_error.py — configured method: ${unwrap}.`,
+      `[${fmt(5)}] [STEP 4/7] invert_network.py — SBAS weighted least-squares inversion (weightFunc=${weight}).`,
+      `[${fmt(6)}] [STEP 5/7] correct_tropo.py — stratified tropospheric delay model configured: ${tropo}.`,
+      `[${fmt(7)}] [STEP 6/7] correct_topography.py — DEM residual estimation=${topo}, phase ramp removal=${deramp}.`,
+      `[${fmt(8)}] [STEP 7/7] timeseries2velocity.py — linear LOS velocity and vertical projection parameters refreshed.`,
+      `[${fmt(9)}] [COMPLETE] Demonstration pipeline run finished. Connect /backend/mintpy_server.py to execute real HDF5 MintPy inversions.`,
+    ];
+
+    return res.json({
+      mode: 'demonstration',
+      executedByMintPy: false,
+      runId: `DEMO-${Date.now().toString(36).toUpperCase()}`,
+      completedAt: new Date().toISOString(),
+      cfgText,
+      logs,
+      metrics: {
+        temporalCoherenceThreshold: cohThresh,
+        inversionWeightFunc: weight,
+        troposphericModel: tropo,
+        unwrappingCorrection: unwrap,
+        estimatedVelocityUncertaintyMmYr: Number((1.15 + (1 - cohThresh) * 2.4).toFixed(2)),
+      },
+    });
+  });
+
+  // 3. AI-Assisted Hotspot & Deformation Analysis via Server-Side Gemini SDK
+  app.post('/api/ai/hotspot-analysis', async (req, res) => {
+    try {
+      const {
+        regionName,
+        dataProvenance,
+        satelliteSource,
+        monitoringPeriod,
+        summaryStats,
+        topStations,
+        hotspots,
+        focusQuestion,
+      } = req.body as {
+        regionName: string;
+        dataProvenance: string;
+        satelliteSource: string;
+        monitoringPeriod: string;
+        summaryStats: Record<string, unknown>;
+        topStations: Array<Record<string, unknown>>;
+        hotspots: Array<Record<string, unknown>>;
+        focusQuestion?: string;
+      };
+
+      if (!regionName || !Array.isArray(topStations)) {
+        return res.status(400).json({ error: 'Missing required region and station telemetry payload.' });
+      }
+
+      const ai = getGeminiClient();
+
+      const prompt = `
+Analyze the following urban InSAR land deformation dataset for ${regionName}.
+
+Data Provenance: ${dataProvenance}
+Satellite Sensor: ${satelliteSource}
+Monitoring Period: ${monitoringPeriod}
+Summary Metrics: ${JSON.stringify(summaryStats)}
+Identified Spatial Hotspots: ${JSON.stringify(hotspots)}
+Representative Observation Stations (PS/SBAS): ${JSON.stringify(topStations.slice(0, 12))}
+${focusQuestion ? `Specific Research Inquiry: ${focusQuestion}` : ''}
+
+Provide a rigorous remote-sensing and geotechnical assessment covering:
+1. Executive synthesis clearly acknowledging the dataset's provenance (${dataProvenance}).
+2. Hotspot spatial characterization (mechanisms such as alluvial consolidation, aquifer extraction, landfill settlement, or tectonic/fault creep as applicable to the measured patterns).
+3. Temporal trend and seasonality analysis (linear vs accelerating subsidence, wet/dry aquifer cycles, or noise/atmospheric residuals).
+4. Detected anomalies (stations exhibiting rate acceleration, non-linear inflections, or low temporal coherence requiring caution).
+5. Historical change interpretation across the monitoring window.
+6. Calibrated monitoring risk indicators (Low / Moderate / Elevated / High Priority Monitoring — NEVER claim structural failure is predicted or imminent).
+7. Scientific limitations & recommended field validation (GNSS leveling, piezometers, corner reflectors, ascending+descending decomposition).
+`.trim();
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          systemInstruction:
+            'You are a senior InSAR geodesist and remote sensing scientist specializing in MintPy time-series deformation interpretation. Be empirically precise, cite exact numeric rates and station IDs from the provided payload, never fabricate measurements not in the payload, never falsely claim demonstration data was processed by live MintPy, and NEVER present satellite surface displacement as a definitive prediction of structural failure. Always frame risk indicators as geospatial monitoring priorities requiring ground-truth verification.',
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              executiveSummary: { type: Type.STRING },
+              hotspotFindings: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    zoneName: { type: Type.STRING },
+                    monitoringPriority: {
+                      type: Type.STRING,
+                      description: 'One of: Low, Moderate, Elevated, High Priority',
+                    },
+                    velocitySummary: { type: Type.STRING },
+                    probableGeophysicalDriver: { type: Type.STRING },
+                    explanation: { type: Type.STRING },
+                  },
+                  required: [
+                    'zoneName',
+                    'monitoringPriority',
+                    'velocitySummary',
+                    'probableGeophysicalDriver',
+                    'explanation',
+                  ],
+                },
+              },
+              trendAnalysis: { type: Type.STRING },
+              anomalies: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    stationId: { type: Type.STRING },
+                    anomalyType: { type: Type.STRING },
+                    severity: { type: Type.STRING },
+                    interpretation: { type: Type.STRING },
+                  },
+                  required: ['stationId', 'anomalyType', 'severity', 'interpretation'],
+                },
+              },
+              historicalComparisonSummary: { type: Type.STRING },
+              riskIndicators: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    indicator: { type: Type.STRING },
+                    level: { type: Type.STRING },
+                    rationale: { type: Type.STRING },
+                  },
+                  required: ['indicator', 'level', 'rationale'],
+                },
+              },
+              recommendedValidation: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              scientificDisclaimer: { type: Type.STRING },
+            },
+            required: [
+              'executiveSummary',
+              'hotspotFindings',
+              'trendAnalysis',
+              'anomalies',
+              'historicalComparisonSummary',
+              'riskIndicators',
+              'recommendedValidation',
+              'scientificDisclaimer',
+            ],
+          },
+        },
+      });
+
+      const rawText = (response.text ?? '').trim();
+      if (!rawText) {
+        return res.status(502).json({ error: 'Gemini returned an empty analysis response.' });
+      }
+
+      const parsed = JSON.parse(rawText);
+      return res.json({
+        generatedAt: new Date().toISOString(),
+        modelUsed: 'gemini-4-hydrogen',
+        provenanceLabel: 'AI-Generated Interpretation',
+        sourceDatasetProvenance: dataProvenance,
+        analysis: parsed,
+      });
+    } catch (error) {
+      console.error('[AI Hotspot Analysis Error]', error);
+      const message = error instanceof Error ? error.message : 'Unexpected server error calling Gemini API.';
+      return res.status(500).json({
+        error: message,
+        hint: 'Ensure GEMINI_API_KEY is configured in Settings > Secrets and try again.',
+      });
+    }
+  });
+
+  // Vite dev middleware vs static production serving
+  if (process.env.NODE_ENV === 'production') {
+    const distPath = path.resolve(__dirname, 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  } else {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`GEOINSIGHT AI server running on http://0.0.0.0:${PORT}`);
+  });
+}
+
+createServer().catch((err) => {
+  console.error('Failed to start GEOINSIGHT AI server:', err);
+  process.exit(1);
+});

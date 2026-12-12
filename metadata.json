@@ -1,0 +1,8 @@
+{
+  "name": "GEOINSIGHT AI – Satellite-Based Urban Deformation Intelligence Platform",
+  "description": "Advanced InSAR urban land deformation monitoring platform built on the MintPy time-series processing ecosystem with interactive satellite mapping, 3D deformation visualization, and AI-assisted hotspot interpretation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
