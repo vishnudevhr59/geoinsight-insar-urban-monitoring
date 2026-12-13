@@ -14,9 +14,11 @@ import {
   LayoutDashboard,
   Menu,
   Orbit,
+  Satellite,
   Sparkles,
   X,
 } from 'lucide-react';
+import { BhoonidhiGranule } from './data/indianEoCatalog';
 import {
   applyMissionGeometryToRegion,
   getMissionById,
@@ -43,6 +45,7 @@ import { DeformationAnalysisModule } from './components/modules/DeformationAnaly
 import { AiHotspotModule } from './components/modules/AiHotspotModule';
 import { GeophysicalVvModule } from './components/modules/GeophysicalVvModule';
 import { IirsLevel3LabModule } from './components/modules/IirsLevel3LabModule';
+import { IndianEoHubModule } from './components/modules/IndianEoHubModule';
 import { Urban3DModule } from './components/modules/Urban3DModule';
 import { HistoricalComparisonModule } from './components/modules/HistoricalComparisonModule';
 import { ReportGeneratorModule } from './components/modules/ReportGeneratorModule';
@@ -50,6 +53,7 @@ import { DatasetManagerModule } from './components/modules/DatasetManagerModule'
 import { OrbitalSplashScreen } from './components/shared/OrbitalSplashScreen';
 import { AiAnalystDrawer } from './components/shared/AiAnalystDrawer';
 import { GeophysicalVvDrawer } from './components/shared/GeophysicalVvDrawer';
+import { IndianEoDrawer } from './components/shared/IndianEoDrawer';
 
 const STORAGE_KEY_UPLOADS = 'geoinsight_uploaded_datasets_v1';
 
@@ -61,16 +65,17 @@ const NAV_ITEMS: Array<{
 }> = [
   { id: 'map', code: '01', label: 'Orbital Map Workbench', icon: Globe },
   { id: 'dashboard', code: '02', label: 'Mission Dashboard', icon: LayoutDashboard },
-  { id: 'iirs-level3', code: '03', label: 'IIRS-ISRO SAR Lab (L3)', icon: Compass },
-  { id: 'geophysical-vv', code: '04', label: 'Geophysical V&V & Physics', icon: FlaskConical },
-  { id: 'deformation', code: '05', label: 'Deformation Analysis', icon: Activity },
-  { id: 'ai-hotspot', code: '06', label: 'ISRO/NDMA AI Briefing', icon: Sparkles },
-  { id: 'mintpy', code: '07', label: 'MintPy Processing Center', icon: Cpu },
-  { id: 'workflow', code: '08', label: 'InSAR Workflow', icon: GitBranch },
-  { id: 'urban-3d', code: '09', label: '3D Urban Visualization', icon: Box },
-  { id: 'historical', code: '10', label: 'Historical Comparison', icon: CalendarClock },
-  { id: 'reports', code: '11', label: 'Report Generation', icon: FileText },
-  { id: 'datasets', code: '12', label: 'Dataset Management', icon: Database },
+  { id: 'indian-eo', code: '03', label: 'ISRO Bhoonidhi & EO Hub', icon: Satellite },
+  { id: 'iirs-level3', code: '04', label: 'IIRS-ISRO SAR Lab (L3)', icon: Compass },
+  { id: 'geophysical-vv', code: '05', label: 'Geophysical V&V & Physics', icon: FlaskConical },
+  { id: 'deformation', code: '06', label: 'Deformation Analysis', icon: Activity },
+  { id: 'ai-hotspot', code: '07', label: 'ISRO/NDMA AI Briefing', icon: Sparkles },
+  { id: 'mintpy', code: '08', label: 'MintPy Processing Center', icon: Cpu },
+  { id: 'workflow', code: '09', label: 'InSAR Workflow', icon: GitBranch },
+  { id: 'urban-3d', code: '10', label: '3D Extruded Mesh', icon: Box },
+  { id: 'historical', code: '11', label: 'Historical Comparison', icon: CalendarClock },
+  { id: 'reports', code: '12', label: 'Report Generation', icon: FileText },
+  { id: 'datasets', code: '13', label: 'Dataset Management', icon: Database },
 ];
 
 const DEFAULT_MINTPY_CONFIG: MintPyConfig = {
@@ -186,6 +191,7 @@ export default function App() {
 
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
   const [vvDrawerOpen, setVvDrawerOpen] = useState(false);
+  const [eoDrawerOpen, setEoDrawerOpen] = useState(false);
 
   const [regions, setRegions] = useState<RegionDataset[]>(() => [
     ...INITIAL_REGIONS,
@@ -199,6 +205,9 @@ export default function App() {
   const [selectedBriefingZone, setSelectedBriefingZone] = useState<string>('');
   const [coherenceMask, setCoherenceMask] = useState<number>(0.55);
   const [mintpyStage, setMintpyStage] = useState<MintPyStageIndex>(5);
+  const [showMosdacPwv, setShowMosdacPwv] = useState<boolean>(false);
+  const [showBhuvanVedas, setShowBhuvanVedas] = useState<boolean>(true);
+  const [stagedGranuleId, setStagedGranuleId] = useState<string | null>('BHN-01');
 
   const [mintpyConfig, setMintpyConfig] = useState<MintPyConfig>(DEFAULT_MINTPY_CONFIG);
   const [backendStatus, setBackendStatus] = useState<MintPyBackendStatus>(DEFAULT_BACKEND_STATUS);
@@ -266,6 +275,20 @@ export default function App() {
     setActiveMissionId(missionId);
   }, []);
 
+  const handleStageGranule = useCallback(
+    (granule: BhoonidhiGranule, jumpToMap = false) => {
+      setStagedGranuleId(granule.id);
+      setActiveRegionId(granule.regionId);
+      setActiveMissionId(granule.missionId);
+      setSelectedStationId(null);
+      setSelectedBriefingZone('');
+      if (jumpToMap) {
+        setActiveModule('map');
+      }
+    },
+    []
+  );
+
   const handleSelectStation = useCallback((stationId: string, navigateTo?: ModuleId) => {
     setSelectedStationId(stationId);
     if (navigateTo) {
@@ -288,12 +311,20 @@ export default function App() {
     if (zoneName) setSelectedBriefingZone(zoneName);
     if (stationId) setSelectedStationId(stationId);
     setVvDrawerOpen(false);
+    setEoDrawerOpen(false);
     setAiDrawerOpen(true);
   }, []);
 
   const handleOpenVvDrawer = useCallback(() => {
     setAiDrawerOpen(false);
+    setEoDrawerOpen(false);
     setVvDrawerOpen(true);
+  }, []);
+
+  const handleOpenEoDrawer = useCallback(() => {
+    setAiDrawerOpen(false);
+    setVvDrawerOpen(false);
+    setEoDrawerOpen(true);
   }, []);
 
   const handleSetReferencePoint = useCallback(
@@ -406,11 +437,27 @@ export default function App() {
         activeMission={activeMission}
         selectedStationId={selectedStationId}
         coherenceMask={coherenceMask}
+        mintpyStage={mintpyStage}
         onChangeCoherenceMask={setCoherenceMask}
         onSelectMission={handleSelectMission}
         onSelectRegion={handleSelectRegion}
         onSelectStation={handleSelectStation}
         onOpenFullTab={setActiveModule}
+      />
+
+      {/* Slide-Over ISRO EO & Bhoonidhi Portals Drawer */}
+      <IndianEoDrawer
+        isOpen={eoDrawerOpen}
+        onClose={() => setEoDrawerOpen(false)}
+        activeRegion={missionProjectedRegion}
+        activeMission={activeMission}
+        stagedGranuleId={stagedGranuleId}
+        showMosdacPwv={showMosdacPwv}
+        showBhuvanVedas={showBhuvanVedas}
+        onToggleMosdacPwv={() => setShowMosdacPwv((v) => !v)}
+        onToggleBhuvanVedas={() => setShowBhuvanVedas((v) => !v)}
+        onStageGranule={handleStageGranule}
+        onOpenFullHub={setActiveModule}
       />
 
       {/* Desktop Persistent Sidebar */}
@@ -599,11 +646,20 @@ export default function App() {
 
             <button
               type="button"
+              onClick={handleOpenEoDrawer}
+              className="hidden md:inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/12 px-2.5 py-1.5 text-xs font-semibold text-cyan-200 transition-colors hover:bg-cyan-500/22 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Satellite className="h-3.5 w-3.5 text-cyan-400" />
+              ISRO EO
+            </button>
+
+            <button
+              type="button"
               onClick={handleOpenVvDrawer}
-              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/45 bg-emerald-500/12 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition-colors hover:bg-emerald-500/22 whitespace-nowrap shrink-0 cursor-pointer"
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/45 bg-emerald-500/12 px-2.5 py-1.5 text-xs font-semibold text-emerald-200 transition-colors hover:bg-emerald-500/22 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <FlaskConical className="h-3.5 w-3.5 text-emerald-400" />
-              V&amp;V Physics
+              V&amp;V Suite
             </button>
 
             <button
@@ -628,18 +684,40 @@ export default function App() {
           {activeModule === 'map' && (
             <SatelliteMapModule
               regions={regions}
+              baseRegion={missionProjectedRegion}
               activeRegion={activeRegion}
               activeMission={activeMission}
               selectedStationId={selectedStationId}
               coherenceMask={coherenceMask}
               mintpyStage={mintpyStage}
+              showMosdacPwv={showMosdacPwv}
+              showBhuvanVedas={showBhuvanVedas}
+              onChangeCoherenceMask={setCoherenceMask}
+              onToggleMosdacPwv={() => setShowMosdacPwv((v) => !v)}
+              onToggleBhuvanVedas={() => setShowBhuvanVedas((v) => !v)}
               onSelectRegion={handleSelectRegion}
+              onSelectMission={handleSelectMission}
               onSelectStation={handleSelectStation}
               onSetReferencePoint={handleSetReferencePoint}
               onChangeMintPyStage={setMintpyStage}
               onOpenAiDrawer={handleOpenAiDrawer}
               onOpenVvDrawer={handleOpenVvDrawer}
+              onOpenEoDrawer={handleOpenEoDrawer}
               onOpenLevel3Lab={() => setActiveModule('iirs-level3')}
+            />
+          )}
+
+          {activeModule === 'indian-eo' && (
+            <IndianEoHubModule
+              activeRegion={missionProjectedRegion}
+              activeMission={activeMission}
+              stagedGranuleId={stagedGranuleId}
+              showMosdacPwv={showMosdacPwv}
+              showBhuvanVedas={showBhuvanVedas}
+              onToggleMosdacPwv={() => setShowMosdacPwv((v) => !v)}
+              onToggleBhuvanVedas={() => setShowBhuvanVedas((v) => !v)}
+              onStageGranule={handleStageGranule}
+              onNavigate={setActiveModule}
             />
           )}
 
@@ -676,6 +754,7 @@ export default function App() {
               activeMission={activeMission}
               selectedStationId={selectedStationId}
               coherenceMask={coherenceMask}
+              mintpyStage={mintpyStage}
               onChangeCoherenceMask={setCoherenceMask}
               onSelectMission={handleSelectMission}
               onSelectRegion={handleSelectRegion}

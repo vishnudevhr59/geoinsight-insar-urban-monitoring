@@ -12,6 +12,7 @@ export type ModuleId =
   | 'ai-hotspot'
   | 'geophysical-vv'
   | 'iirs-level3'
+  | 'indian-eo'
   | 'urban-3d'
   | 'historical'
   | 'reports'
@@ -21,18 +22,20 @@ export type SensorMissionId =
   | 'nisar-l'
   | 'nisar-s'
   | 'eos04-c'
+  | 'eos05-geo'
   | 'sentinel1-c';
 
 export type InfrastructureRiskClass = 'Critical' | 'Moderate' | 'Stable';
 export type RiskFilterOption = 'All' | InfrastructureRiskClass;
 export type MintPyStageIndex = 0 | 1 | 2 | 3 | 4 | 5;
+export type SwipeLayerType = 'sar_amplitude' | 'wrapped_phase' | 'los_velocity' | 'coherence';
 
 export interface SensorMissionPreset {
   id: SensorMissionId;
   name: string;
   shortName: string;
   agency: string;
-  band: 'L-Band' | 'S-Band' | 'C-Band';
+  band: 'L-Band' | 'S-Band' | 'C-Band' | 'GEO-EO/SAR';
   frequencyGhz: number;
   wavelengthCm: number;
   halfWavelengthFringeCm: number;
@@ -43,6 +46,7 @@ export interface SensorMissionPreset {
   coherenceBonus: number; // relative vegetated/slope coherence retention offset
   mintpyProcessor: 'isce' | 'hyp3' | 'aria' | 'snap';
   operationalRole: string;
+  rapidAlertCadence?: string;
 }
 
 export interface EpochSample {

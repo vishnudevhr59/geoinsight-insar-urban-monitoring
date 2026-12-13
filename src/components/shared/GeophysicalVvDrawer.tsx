@@ -2,6 +2,7 @@ import React from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowUpRight, FlaskConical, X } from 'lucide-react';
 import {
+  MintPyStageIndex,
   ModuleId,
   RegionDataset,
   SensorMissionId,
@@ -16,6 +17,7 @@ interface GeophysicalVvDrawerProps {
   activeMission: SensorMissionPreset;
   selectedStationId: string | null;
   coherenceMask: number;
+  mintpyStage?: MintPyStageIndex;
   onChangeCoherenceMask: (gamma: number) => void;
   onSelectMission: (missionId: SensorMissionId) => void;
   onSelectRegion: (regionId: string) => void;
@@ -30,6 +32,7 @@ export const GeophysicalVvDrawer: React.FC<GeophysicalVvDrawerProps> = ({
   activeMission,
   selectedStationId,
   coherenceMask,
+  mintpyStage = 5,
   onChangeCoherenceMask,
   onSelectMission,
   onSelectRegion,
@@ -88,6 +91,7 @@ export const GeophysicalVvDrawer: React.FC<GeophysicalVvDrawerProps> = ({
                 activeMission={activeMission}
                 selectedStationId={selectedStationId}
                 coherenceMask={coherenceMask}
+                mintpyStage={mintpyStage}
                 compact
                 onChangeCoherenceMask={onChangeCoherenceMask}
                 onSelectMission={onSelectMission}

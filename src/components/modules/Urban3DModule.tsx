@@ -2,11 +2,13 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { ChevronDown, ChevronUp, RotateCcw } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronUp, RotateCcw } from 'lucide-react';
 import { PROVENANCE_LABELS, RegionDataset } from '../../types/insar';
 
 interface Urban3DModuleProps {
   region: RegionDataset;
+  embedded?: boolean;
+  onExit3D?: () => void;
 }
 
 type CompareMode = 'after' | 'before' | 'split';
@@ -34,7 +36,6 @@ function createWindowFacadeTexture(accentHex: string, maxAnisotropy: number): TH
     ctx.fillStyle = '#131f33';
     ctx.fillRect(0, 0, 256, 512);
 
-    // Subtle structural mullion bands
     for (let y = 12; y < 500; y += 22) {
       ctx.fillStyle = '#0c1525';
       ctx.fillRect(0, y, 256, 4);
@@ -91,17 +92,14 @@ function createRoadTexture(maxAnisotropy: number): THREE.CanvasTexture {
 }
 
 function mapVelocityToHeatmapColor(normSubsidence: number, target: THREE.Color): THREE.Color {
-  // normSubsidence in [0, 1] where 0 = stable, 1 = peak subsidence bowl
   const t = THREE.MathUtils.clamp(normSubsidence, 0, 1);
   if (t < 0.25) {
-    // Emerald (#10B981) -> Cyan (#06B6D4)
     target.setRGB(
       THREE.MathUtils.lerp(0.06, 0.02, t / 0.25),
       THREE.MathUtils.lerp(0.45, 0.65, t / 0.25),
       THREE.MathUtils.lerp(0.38, 0.78, t / 0.25)
     );
   } else if (t < 0.55) {
-    // Cyan -> Amber (#F59E0B)
     const k = (t - 0.25) / 0.3;
     target.setRGB(
       THREE.MathUtils.lerp(0.02, 0.96, k),
@@ -109,7 +107,6 @@ function mapVelocityToHeatmapColor(normSubsidence: number, target: THREE.Color):
       THREE.MathUtils.lerp(0.78, 0.04, k)
     );
   } else {
-    // Amber -> Crimson (#EF4444)
     const k = (t - 0.55) / 0.45;
     target.setRGB(
       THREE.MathUtils.lerp(0.96, 0.94, k),
@@ -120,19 +117,25 @@ function mapVelocityToHeatmapColor(normSubsidence: number, target: THREE.Color):
   return target;
 }
 
-export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
+export const Urban3DModule: React.FC<Urban3DModuleProps> = ({
+  region,
+  embedded = false,
+  onExit3D,
+}) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
 
   const [exaggeration, setExaggeration] = useState<number>(18);
   const [compareMode, setCompareMode] = useState<CompareMode>('after');
   const [epochProgress, setEpochProgress] = useState<number>(100);
   const [showHeatmap, setShowHeatmap] = useState<boolean>(true);
+  const [showVectors, setShowVectors] = useState<boolean>(true);
+  const [showContours, setShowContours] = useState<boolean>(true);
+  const [showMetroCorridor, setShowMetroCorridor] = useState<boolean>(true);
   const [showWireframe, setShowWireframe] = useState<boolean>(false);
   const [dockOpen, setDockOpen] = useState<boolean>(true);
   const [activePreset, setActivePreset] = useState<CameraPreset>('isometric');
   const [inspected, setInspected] = useState<InspectedSector | null>(null);
 
-  // Compute deterministic subsidence Gaussian bowls derived directly from active region hotspots/stations
   const bowls = useMemo(() => {
     const lats = region.points.map((p) => p.lat);
     const lngs = region.points.map((p) => p.lng);
@@ -165,12 +168,14 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
     [region]
   );
 
-  // Mutable ref holding live UI parameters so the WebGL scene never tears down on slider changes
   const paramsRef = useRef({
     exaggeration,
     compareMode,
     epochProgress,
     showHeatmap,
+    showVectors,
+    showContours,
+    showMetroCorridor,
     showWireframe,
     bowls,
     maxRegionVel,
@@ -187,19 +192,32 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
       compareMode,
       epochProgress,
       showHeatmap,
+      showVectors,
+      showContours,
+      showMetroCorridor,
       showWireframe,
       bowls,
       maxRegionVel,
     };
     sceneApiRef.current?.updateDeformation();
-  }, [exaggeration, compareMode, epochProgress, showHeatmap, showWireframe, bowls, maxRegionVel]);
+  }, [
+    exaggeration,
+    compareMode,
+    epochProgress,
+    showHeatmap,
+    showVectors,
+    showContours,
+    showMetroCorridor,
+    showWireframe,
+    bowls,
+    maxRegionVel,
+  ]);
 
   // Mount Three.js scene once
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
 
-    // Software WebGL detection per Three.js skill
     const isSoftwareGl = (() => {
       const gl = document.createElement('canvas').getContext('webgl2');
       if (!gl) return true;
@@ -210,12 +228,16 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
       return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
     })();
 
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
     const width = container.clientWidth || 960;
     const height = container.clientHeight || 580;
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x060b14);
-    scene.fog = new THREE.FogExp2(0x060b14, 0.0095);
+    scene.fog = new THREE.FogExp2(0x060b14, 0.009);
 
     const camera = new THREE.PerspectiveCamera(44, width / height, 0.2, 320);
     camera.position.set(44, 34, 46);
@@ -233,14 +255,12 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(renderer.domElement);
 
-    // Mandatory Studio Environment Reflection
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     const envRT = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
     scene.environment = envRT.texture;
     pmremGenerator.dispose();
 
-    // Balanced 3-Point + Warm/Cool Lighting Rig
-    const hemiLight = new THREE.HemisphereLight(0x7dd3fc, 0x0b1220, 0.9);
+    const hemiLight = new THREE.HemisphereLight(0x7dd3fc, 0x0b1220, 0.92);
     scene.add(hemiLight);
 
     const keyLight = new THREE.DirectionalLight(0xfff1dc, 1.85);
@@ -257,7 +277,7 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
     }
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0x22d3ee, 0.8);
+    const rimLight = new THREE.DirectionalLight(0x22d3ee, 0.85);
     rimLight.position.set(-40, 22, -36);
     scene.add(rimLight);
 
@@ -269,7 +289,6 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
     controls.maxDistance = 115;
     controls.target.set(0, 0, 0);
 
-    // Evaluate ground deformation height & normalized subsidence at world (x, z)
     const evalDeformationAt = (x: number, z: number) => {
       const { exaggeration: ex, compareMode: mode, epochProgress: prog, bowls: curBowls } =
         paramsRef.current;
@@ -297,7 +316,7 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
       return { depthY, effectiveSub, rawNormSub: normSub };
     };
 
-    // 1. Deformable Urban Ground Surface Mesh (72x72 subdivisions)
+    // 1. Deformable Urban Ground Surface Mesh
     const terrainSize = 84;
     const terrainGeo = new THREE.PlaneGeometry(terrainSize, terrainSize, 68, 68);
     terrainGeo.rotateX(-Math.PI / 2);
@@ -316,7 +335,6 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
     terrainMesh.receiveShadow = !isSoftwareGl;
     scene.add(terrainMesh);
 
-    // Extended outer horizon plane so outdoor perimeter fades naturally into fog
     const outerGroundGeo = new THREE.RingGeometry(42, 160, 48);
     outerGroundGeo.rotateX(-Math.PI / 2);
     const outerGroundMat = new THREE.MeshStandardMaterial({
@@ -328,13 +346,10 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
     outerGround.position.y = -0.15;
     scene.add(outerGround);
 
-    // Subtle geospatial grid lines sitting above terrain with polygonOffset
     const gridHelper = new THREE.GridHelper(terrainSize, 28, 0x1e3a5f, 0x102138);
     gridHelper.position.y = 0.06;
     scene.add(gridHelper);
 
-    // Temporal Split Divider Plane (only visible in 'split' before/after comparison mode)
-    const splitPlaneGeo = new THREE.PlaneGeometry(0.18, 18);
     const splitPlaneMat = new THREE.MeshBasicMaterial({
       color: 0x22d3ee,
       transparent: true,
@@ -350,9 +365,8 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
     splitDivider.position.set(0, 4.5, 0);
     splitDivider.visible = false;
     scene.add(splitDivider);
-    splitPlaneGeo.dispose();
 
-    // 2. Road Network Strips (Deformable arterial corridors)
+    // 2. Road Network Strips
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
     const roadTex = createRoadTexture(maxAniso);
     const roadMat = new THREE.MeshStandardMaterial({
@@ -367,7 +381,6 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
     const roadMeshes: THREE.Mesh[] = [];
     const roadOffsets = [-18, 0, 18];
     roadOffsets.forEach((offset) => {
-      // North-South Avenue
       const nsGeo = new THREE.PlaneGeometry(3.2, terrainSize - 4, 2, 48);
       nsGeo.rotateX(-Math.PI / 2);
       const nsMesh = new THREE.Mesh(nsGeo, roadMat);
@@ -376,7 +389,6 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
       scene.add(nsMesh);
       roadMeshes.push(nsMesh);
 
-      // East-West Avenue
       const ewGeo = new THREE.PlaneGeometry(terrainSize - 4, 3.2, 48, 2);
       ewGeo.rotateX(-Math.PI / 2);
       const ewMesh = new THREE.Mesh(ewGeo, roadMat);
@@ -386,7 +398,82 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
       roadMeshes.push(ewMesh);
     });
 
-    // 3. Composite 3-to-6 Part Procedural Urban Buildings (THREE.Group, grounded bottom-center)
+    // 3. Level 4 Extruded Metro Viaduct & Underground Twin-Bore Tunnel Corridor
+    const metroGroup = new THREE.Group();
+    const viaductDeckMat = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      roughness: 0.52,
+      metalness: 0.42,
+    });
+    const railGlowMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+    });
+    const pierMat = new THREE.MeshStandardMaterial({
+      color: 0x475569,
+      roughness: 0.7,
+      metalness: 0.25,
+    });
+    const tunnelGlowMat = new THREE.MeshBasicMaterial({
+      color: 0xec4899,
+      transparent: true,
+      opacity: 0.72,
+    });
+
+    interface ViaductSegment {
+      group: THREE.Group;
+      x: number;
+      z: number;
+    }
+    const viaductSegments: ViaductSegment[] = [];
+    for (let z = -34; z <= 34; z += 6.8) {
+      const seg = new THREE.Group();
+      seg.position.set(0, 0, z);
+
+      // Structural pier column
+      const pier = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.6, 4.4, 8), pierMat);
+      pier.position.y = 2.2;
+      seg.add(pier);
+
+      // Pier hammerhead cap
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.45, 1.2), viaductDeckMat);
+      cap.position.y = 4.35;
+      seg.add(cap);
+
+      // Viaduct guideway deck span
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.55, 6.95), viaductDeckMat);
+      deck.position.y = 4.82;
+      seg.add(deck);
+
+      // Glowing cyan transit rail strips
+      const railL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, 6.95), railGlowMat);
+      railL.position.set(-0.62, 5.16, 0);
+      seg.add(railL);
+      const railR = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, 6.95), railGlowMat);
+      railR.position.set(0.62, 5.16, 0);
+      seg.add(railR);
+
+      metroGroup.add(seg);
+      viaductSegments.push({ group: seg, x: 0, z });
+    }
+
+    // East-West Underground Metro Tunnel Bore (pink glowing alignment right above/along surface)
+    interface TunnelNode {
+      mesh: THREE.Mesh;
+      x: number;
+      z: number;
+    }
+    const tunnelNodes: TunnelNode[] = [];
+    const tunnelRingGeo = new THREE.CylinderGeometry(0.42, 0.42, 6.2, 10);
+    tunnelRingGeo.rotateZ(Math.PI / 2);
+    for (let x = -34; x <= 34; x += 6.2) {
+      const tube = new THREE.Mesh(tunnelRingGeo, tunnelGlowMat);
+      tube.position.set(x, 0.55, 0);
+      metroGroup.add(tube);
+      tunnelNodes.push({ mesh: tube, x, z: 0 });
+    }
+    scene.add(metroGroup);
+
+    // 4. Composite Extruded Urban Buildings + Color-Coded 3D Deformation Vector Arrows
     const facadeTexCyan = createWindowFacadeTexture('#38bdf8', maxAniso);
     const facadeTexEmerald = createWindowFacadeTexture('#34d399', maxAniso);
     const podiumMat = new THREE.MeshStandardMaterial({
@@ -415,6 +502,16 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
       metalness: 0.9,
     });
 
+    interface VectorArrowRecord {
+      group: THREE.Group;
+      shaft: THREE.Mesh;
+      cone: THREE.Mesh;
+      mat: THREE.MeshBasicMaterial;
+      x: number;
+      z: number;
+      roofTopY: number;
+    }
+
     interface BuildingRecord {
       group: THREE.Group;
       x: number;
@@ -423,6 +520,14 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
     }
 
     const buildings: BuildingRecord[] = [];
+    const vectorArrows: VectorArrowRecord[] = [];
+    const vectorGroup = new THREE.Group();
+    scene.add(vectorGroup);
+
+    const arrowShaftGeo = new THREE.CylinderGeometry(0.11, 0.11, 1, 6);
+    const arrowConeGeo = new THREE.ConeGeometry(0.38, 0.95, 8);
+    arrowConeGeo.rotateX(Math.PI); // Point downward along subsidence vector
+
     const clickableProxies: THREE.Mesh[] = [];
     const proxyMat = new THREE.MeshBasicMaterial({ visible: false });
 
@@ -431,7 +536,6 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
 
     blockCenters.forEach((bx, bi) => {
       blockCenters.forEach((bz, bj) => {
-        // Place 2–3 varied composite buildings per urban city block
         const subSlots = [
           { dx: -3.6, dz: -3.2 },
           { dx: 3.4, dz: -2.6 },
@@ -444,7 +548,8 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
 
           const baseW = 2.4 + ((seed * 13) % 10) * 0.18;
           const baseD = 2.4 + ((seed * 19) % 10) * 0.16;
-          const isHighRise = (seed % 5) === 0 || (Math.abs(bx) < 15 && Math.abs(bz) < 15 && si === 0);
+          const isHighRise =
+            (seed % 5) === 0 || (Math.abs(bx) < 15 && Math.abs(bz) < 15 && si === 0);
           const towerH = isHighRise
             ? 8.5 + (seed % 7) * 1.4
             : 2.8 + (seed % 5) * 0.95;
@@ -452,7 +557,6 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
           const group = new THREE.Group();
           group.position.set(x, 0, z);
 
-          // Part 1: Architectural Podium Base (bottom-center grounded at y=0)
           const podiumH = Math.min(1.4, towerH * 0.25);
           const podium = new THREE.Mesh(
             new THREE.BoxGeometry(baseW * 1.12, podiumH, baseD * 1.12),
@@ -463,7 +567,6 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
           podium.receiveShadow = !isSoftwareGl;
           group.add(podium);
 
-          // Part 2: Main Facade Tower Shaft
           const shaftH = towerH - podiumH;
           const shaft = new THREE.Mesh(
             new THREE.BoxGeometry(baseW, shaftH, baseD),
@@ -474,7 +577,6 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
           shaft.receiveShadow = !isSoftwareGl;
           group.add(shaft);
 
-          // Part 3: Stepped Roof Crown / Parapet Trim
           const crownH = 0.45;
           const crown = new THREE.Mesh(
             new THREE.BoxGeometry(baseW * 0.84, crownH, baseD * 0.84),
@@ -483,7 +585,6 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
           crown.position.y = towerH + crownH / 2;
           group.add(crown);
 
-          // Part 4: Rooftop HVAC / Mechanical Penthouse
           const hvac = new THREE.Mesh(
             new THREE.BoxGeometry(baseW * 0.36, 0.55, baseD * 0.36),
             podiumMat
@@ -491,7 +592,6 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
           hvac.position.set(baseW * 0.12, towerH + crownH + 0.275, -baseD * 0.1);
           group.add(hvac);
 
-          // Part 5 (High-rises): Telecommunications Spire
           if (isHighRise) {
             const spire = new THREE.Mesh(
               new THREE.CylinderGeometry(0.04, 0.1, 2.2, 6),
@@ -501,7 +601,6 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
             group.add(spire);
           }
 
-          // Invisible proxy box for ultra-fast raycasting
           const label = `Urban Block ${String.fromCharCode(65 + bi)}${bj + 1} · Structure #${bIndex}`;
           const proxy = new THREE.Mesh(
             new THREE.BoxGeometry(baseW * 1.15, towerH + 1, baseD * 1.15),
@@ -514,16 +613,106 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
 
           scene.add(group);
           buildings.push({ group, x, z, label });
+
+          // Add a color-coded 3D Deformation Vector Arrow above every building footprint
+          const arrowMat = new THREE.MeshBasicMaterial({
+            color: 0x22d3ee,
+            transparent: true,
+            opacity: 0.92,
+          });
+          const arrowGrp = new THREE.Group();
+          const aShaft = new THREE.Mesh(arrowShaftGeo, arrowMat);
+          const aCone = new THREE.Mesh(arrowConeGeo, arrowMat);
+          arrowGrp.add(aShaft);
+          arrowGrp.add(aCone);
+          vectorGroup.add(arrowGrp);
+          vectorArrows.push({
+            group: arrowGrp,
+            shaft: aShaft,
+            cone: aCone,
+            mat: arrowMat,
+            x,
+            z,
+            roofTopY: towerH + crownH + (isHighRise ? 2.5 : 1.0),
+          });
+
           bIndex++;
         });
       });
     });
 
-    // Update geometry vertices, heatmap vertex colors, roads, and seated building elevations
+    // 5. Level 4 Animated Subsidence-Rate Contour Rings around Hotspot Bowls
+    interface ContourRingRecord {
+      mesh: THREE.Mesh;
+      mat: THREE.MeshBasicMaterial;
+      bowlIdx: number;
+      phaseOffset: number;
+    }
+    const contourGroup = new THREE.Group();
+    scene.add(contourGroup);
+    const contourRings: ContourRingRecord[] = [];
+    const baseRingGeo = new THREE.RingGeometry(0.86, 1.0, 48);
+    baseRingGeo.rotateX(-Math.PI / 2);
+
+    for (let bIdx = 0; bIdx < 3; bIdx++) {
+      for (let rIdx = 0; rIdx < 3; rIdx++) {
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: bIdx === 0 ? 0xf43f5e : bIdx === 1 ? 0xf59e0b : 0x22d3ee,
+          transparent: true,
+          opacity: 0.65,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        });
+        const ringMesh = new THREE.Mesh(baseRingGeo, ringMat);
+        contourGroup.add(ringMesh);
+        contourRings.push({
+          mesh: ringMesh,
+          mat: ringMat,
+          bowlIdx: bIdx,
+          phaseOffset: rIdx / 3,
+        });
+      }
+    }
+
+    const updateContourRings = (timeSec: number) => {
+      const { showContours: visible, compareMode: mode, epochProgress: prog, bowls: curBowls } =
+        paramsRef.current;
+      const activeScale = mode === 'before' ? 0 : prog / 100;
+      contourGroup.visible = visible && activeScale > 0.05;
+      if (!contourGroup.visible) return;
+
+      contourRings.forEach((cr) => {
+        const b = curBowls[cr.bowlIdx];
+        if (!b) {
+          cr.mesh.visible = false;
+          return;
+        }
+        cr.mesh.visible = true;
+        const speed = 0.22 + b.strength * 0.25;
+        const cycle = (timeSec * speed + cr.phaseOffset) % 1;
+        const radius = 2.5 + cycle * (b.radius * 1.15);
+        const { depthY } = evalDeformationAt(b.x, b.z);
+        cr.mesh.position.set(b.x, depthY + 0.32 + cycle * 0.45, b.z);
+        cr.mesh.scale.set(radius, 1, radius);
+        mapVelocityToHeatmapColor(b.strength * (1 - cycle * 0.35), _tmpColor);
+        cr.mat.color.copy(_tmpColor);
+        cr.mat.opacity = Math.max(0.05, (1 - cycle) * 0.72 * activeScale);
+      });
+    };
+
     const updateDeformationGeometry = () => {
-      const { showHeatmap: heat, showWireframe: wire, compareMode: mode } = paramsRef.current;
+      const {
+        showHeatmap: heat,
+        showVectors: vectorsOn,
+        showMetroCorridor: metroOn,
+        showWireframe: wire,
+        compareMode: mode,
+      } = paramsRef.current;
+
       terrainMat.wireframe = wire;
       splitDivider.visible = mode === 'split';
+      vectorGroup.visible = vectorsOn;
+      metroGroup.visible = metroOn;
 
       const tPos = terrainGeo.attributes.position as THREE.BufferAttribute;
       const tCol = terrainGeo.attributes.color as THREE.BufferAttribute;
@@ -545,7 +734,6 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
       tCol.needsUpdate = true;
       terrainGeo.computeVertexNormals();
 
-      // Conform roads smoothly onto deformed ground
       roadMeshes.forEach((rm) => {
         const rPos = rm.geometry.attributes.position as THREE.BufferAttribute;
         const { axis, offset } = rm.userData as { axis: 'ns' | 'ew'; offset: number };
@@ -560,7 +748,17 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
         rPos.needsUpdate = true;
       });
 
-      // Seat every composite building flush on local ground + subtle differential tilt
+      // Seat Metro Viaduct piers & underground tunnel alignment on local ground
+      viaductSegments.forEach((seg) => {
+        const { depthY } = evalDeformationAt(seg.x, seg.z);
+        seg.group.position.y = depthY;
+      });
+      tunnelNodes.forEach((node) => {
+        const { depthY } = evalDeformationAt(node.x, node.z);
+        node.mesh.position.y = depthY + 0.55;
+      });
+
+      // Seat composite buildings flush on local ground + differential tilt
       buildings.forEach((b) => {
         const { depthY } = evalDeformationAt(b.x, b.z);
         const hRight = evalDeformationAt(b.x + 1.5, b.z).depthY;
@@ -569,10 +767,29 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
         b.group.rotation.z = THREE.MathUtils.clamp((hRight - depthY) * 0.08, -0.14, 0.14);
         b.group.rotation.x = THREE.MathUtils.clamp((depthY - hFwd) * 0.08, -0.14, 0.14);
       });
+
+      // Position and color-code 3D downward subsidence vectors above affected footprints
+      vectorArrows.forEach((va) => {
+        const { depthY, effectiveSub } = evalDeformationAt(va.x, va.z);
+        if (effectiveSub < 0.12) {
+          va.group.visible = false;
+          return;
+        }
+        va.group.visible = true;
+        const len = 1.6 + effectiveSub * 4.8;
+        va.shaft.scale.set(1, len, 1);
+        va.shaft.position.y = len / 2 + 0.95;
+        va.cone.position.y = 0.48;
+        va.group.position.set(va.x, depthY + va.roofTopY + 0.85, va.z);
+        mapVelocityToHeatmapColor(effectiveSub, _tmpColor);
+        va.mat.color.copy(_tmpColor);
+      });
+
+      updateContourRings(performance.now() * 0.001);
     };
 
-    // On-demand render scheduler with software-WebGL fenceSync pacing
     let frameId = 0;
+    let pulseTimer = 0;
     let renderBusy = false;
     let renderDirty = false;
     let animatingCamera = false;
@@ -621,6 +838,7 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
           }
         }
 
+        updateContourRings(now * 0.001);
         controls.update();
         renderer.render(scene, camera);
 
@@ -633,7 +851,18 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
       });
     }
 
-    // Cancel camera fly transition immediately on user drag/wheel
+    // Gentle paced contour ring animation (disabled on reduced motion, throttled on software WebGL)
+    if (!prefersReducedMotion) {
+      pulseTimer = window.setInterval(
+        () => {
+          if (paramsRef.current.showContours && paramsRef.current.compareMode !== 'before') {
+            requestRender();
+          }
+        },
+        isSoftwareGl ? 320 : 55
+      );
+    }
+
     const onControlStart = () => {
       animatingCamera = false;
     };
@@ -643,7 +872,6 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
     controls.addEventListener('start', onControlStart);
     controls.addEventListener('change', onControlChange);
 
-    // Raycast click to inspect urban building local subsidence
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
     let downX = 0;
@@ -681,7 +909,6 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
 
-    // ResizeObserver for crisp viewport sizing
     const resizeObserver = new ResizeObserver(() => {
       if (!container) return;
       const w = container.clientWidth;
@@ -694,7 +921,6 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
     });
     resizeObserver.observe(container);
 
-    // Expose imperative update & camera preset flyTo hooks
     sceneApiRef.current = {
       updateDeformation: () => {
         updateDeformationGeometry();
@@ -721,7 +947,6 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
       },
     };
 
-    // Initial deformation build + shader pre-warm (skipped on software GL)
     updateDeformationGeometry();
     if (!isSoftwareGl) {
       renderer.compile(scene, camera);
@@ -731,6 +956,7 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
     return () => {
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
+      clearInterval(pulseTimer);
       resizeObserver.disconnect();
       controls.removeEventListener('start', onControlStart);
       controls.removeEventListener('change', onControlChange);
@@ -766,49 +992,69 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
     sceneApiRef.current?.flyToPreset(preset);
   };
 
+  const containerHeightClass = embedded
+    ? 'h-[calc(100vh-5.4rem)] min-h-[660px]'
+    : 'h-[640px]';
+
   return (
-    <div className="space-y-4 pb-6">
-      {/* Full-Presence Unobstructed 3D Urban Viewport */}
-      <div className="relative h-[640px] w-full overflow-hidden rounded-xl border border-[#192840] bg-[#060B14]">
-        {/* Isolated WebGL Mount Container */}
+    <div className={embedded ? 'relative w-full' : 'space-y-4 pb-6'}>
+      {/* Full-Presence Unobstructed 3D Extruded Urban Subsidence Viewport */}
+      <div
+        className={`relative ${containerHeightClass} w-full overflow-hidden rounded-xl border border-[#192840] bg-[#060B14]`}
+      >
         <div ref={mountRef} className="h-full w-full cursor-grab active:cursor-grabbing" />
 
         {/* Minimal Top-Left Scene Spec Header (Solid/RGBA — No backdrop-blur over WebGL) */}
-        <div className="pointer-events-none absolute top-4 left-4 z-10 max-w-md rounded-lg border border-[#1E3250] bg-[#060B14]/92 px-4 py-3">
+        <div className="pointer-events-none absolute top-4 left-4 z-10 max-w-md rounded-lg border border-[#1E3250] bg-[#060B14]/94 px-4 py-3">
           <div className="font-mono text-[11px] text-cyan-400">
-            3D Urban Subsidence Model · {PROVENANCE_LABELS[region.provenance].short}
+            3D Extruded Subsidence Mesh · {PROVENANCE_LABELS[region.provenance].short}
           </div>
           <div className="mt-0.5 font-display text-sm font-semibold text-slate-100">
-            {region.name} — Spatial Deformation Mesh
+            {region.name} — Metro Corridor &amp; Vector Field
           </div>
           <div className="mt-1 font-mono text-[11px] text-slate-400">
-            Peak Velocity: {maxRegionVel.toFixed(1)} mm/yr · Scale: {exaggeration}× · Mode:{' '}
-            {compareMode === 'before'
-              ? 'Baseline (Before)'
-              : compareMode === 'split'
-                ? 'Before | After Split'
-                : `Latest (${epochProgress}%)`}
+            Peak Velocity: {maxRegionVel.toFixed(1)} mm/yr · Scale: {exaggeration}× · Vectors:{' '}
+            {showVectors ? 'ON' : 'OFF'} · Contour Rings: {showContours ? 'ON' : 'OFF'}
           </div>
           {inspected && (
             <div className="mt-2 border-t border-[#16243B] pt-2 font-mono text-[11px] text-emerald-300">
-              {inspected.label}: {inspected.velocityMmYr.toFixed(1)} mm/yr ({inspected.cumulativeMm.toFixed(1)} mm cum.)
+              {inspected.label}: {inspected.velocityMmYr.toFixed(1)} mm/yr (
+              {inspected.cumulativeMm.toFixed(1)} mm cum.)
             </div>
           )}
         </div>
 
-        {/* Unified Collapsible Bottom Control Dock (Zero Side-Panel Clutter) */}
-        <div className="absolute bottom-4 left-1/2 z-20 w-[min(920px,95%)] -translate-x-1/2 flex flex-col items-center">
+        {/* Return to 2D Orbital Map CTA when embedded inside Orbital Map Workbench */}
+        {embedded && onExit3D && (
+          <div className="absolute top-4 right-4 z-20">
+            <button
+              type="button"
+              onClick={onExit3D}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/60 bg-[#060B14]/94 px-3.5 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/20 cursor-pointer whitespace-nowrap"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Return to 2D Orbital Map
+            </button>
+          </div>
+        )}
+
+        {/* Unified Collapsible Bottom Control Dock (Solid/RGBA — Zero backdrop-blur over WebGL) */}
+        <div className="absolute bottom-4 left-1/2 z-20 w-[min(960px,95%)] -translate-x-1/2 flex flex-col items-center">
           <button
             type="button"
             onClick={() => setDockOpen((o) => !o)}
-            className="mb-1.5 inline-flex items-center gap-1.5 rounded-md border border-[#1E3250] bg-[#091221]/95 px-3 py-1 text-[11px] font-medium text-slate-200 hover:border-cyan-400 cursor-pointer"
+            className="mb-1.5 inline-flex items-center gap-1.5 rounded-md border border-[#1E3250] bg-[#091221]/96 px-3 py-1 text-[11px] font-medium text-slate-200 hover:border-cyan-400 cursor-pointer"
           >
-            {dockOpen ? <ChevronDown className="h-3.5 w-3.5 text-cyan-400" /> : <ChevronUp className="h-3.5 w-3.5 text-cyan-400" />}
+            {dockOpen ? (
+              <ChevronDown className="h-3.5 w-3.5 text-cyan-400" />
+            ) : (
+              <ChevronUp className="h-3.5 w-3.5 text-cyan-400" />
+            )}
             {dockOpen ? 'Hide 3D Controls' : 'Show 3D Controls'}
           </button>
 
           {dockOpen && (
-            <div className="w-full rounded-xl border border-[#1E3250] bg-[#08101F]/95 px-4 py-3.5 shadow-2xl space-y-3">
+            <div className="w-full rounded-xl border border-[#1E3250] bg-[#08101F]/96 px-4 py-3.5 shadow-2xl space-y-3">
               {/* Row 1: Before/After Mode + Exaggeration Scale + Epoch Scrubber */}
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div className="inline-flex items-center rounded-lg border border-[#192840] bg-[#050A14] p-0.5">
@@ -834,7 +1080,7 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
                   ))}
                 </div>
 
-                <div className="flex items-center gap-2.5 min-w-[190px]">
+                <div className="flex items-center gap-2.5 min-w-[185px]">
                   <label htmlFor="exag-slider" className="text-xs text-slate-300 whitespace-nowrap">
                     Vertical Scale
                   </label>
@@ -853,7 +1099,7 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
                   </span>
                 </div>
 
-                <div className="flex items-center gap-2.5 min-w-[190px]">
+                <div className="flex items-center gap-2.5 min-w-[185px]">
                   <label htmlFor="epoch-slider" className="text-xs text-slate-300 whitespace-nowrap">
                     Epoch Timeline
                   </label>
@@ -874,7 +1120,7 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
                 </div>
               </div>
 
-              {/* Row 2: Camera Presets + Surface Display Toggles */}
+              {/* Row 2: Camera Presets + Extruded Mesh / Vector / Contour Ring Toggles */}
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#16243B] pt-2.5">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-[11px] text-slate-400 mr-1">Camera:</span>
@@ -882,7 +1128,7 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
                     [
                       { id: 'isometric', label: 'Isometric' },
                       { id: 'top', label: 'Top-Down' },
-                      { id: 'street', label: 'Street Corridor' },
+                      { id: 'street', label: 'Metro Corridor' },
                       { id: 'hotspot', label: 'Hotspot Bowl' },
                     ] as const
                   ).map((cam) => (
@@ -905,11 +1151,38 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
                   <label className="inline-flex items-center gap-1.5 text-slate-300 cursor-pointer whitespace-nowrap">
                     <input
                       type="checkbox"
+                      checked={showVectors}
+                      onChange={(e) => setShowVectors(e.target.checked)}
+                      className="accent-cyan-400 cursor-pointer"
+                    />
+                    Deformation Vectors
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 text-slate-300 cursor-pointer whitespace-nowrap">
+                    <input
+                      type="checkbox"
+                      checked={showContours}
+                      onChange={(e) => setShowContours(e.target.checked)}
+                      className="accent-rose-400 cursor-pointer"
+                    />
+                    Contour Rings
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 text-slate-300 cursor-pointer whitespace-nowrap">
+                    <input
+                      type="checkbox"
+                      checked={showMetroCorridor}
+                      onChange={(e) => setShowMetroCorridor(e.target.checked)}
+                      className="accent-cyan-400 cursor-pointer"
+                    />
+                    Metro Viaduct
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 text-slate-300 cursor-pointer whitespace-nowrap">
+                    <input
+                      type="checkbox"
                       checked={showHeatmap}
                       onChange={(e) => setShowHeatmap(e.target.checked)}
                       className="accent-cyan-400 cursor-pointer"
                     />
-                    Heatmap Overlay
+                    Heatmap
                   </label>
                   <label className="inline-flex items-center gap-1.5 text-slate-300 cursor-pointer whitespace-nowrap">
                     <input
@@ -918,7 +1191,7 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
                       onChange={(e) => setShowWireframe(e.target.checked)}
                       className="accent-cyan-400 cursor-pointer"
                     />
-                    Mesh Wireframe
+                    Wireframe
                   </label>
                   <button
                     type="button"
@@ -927,6 +1200,9 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
                       setCompareMode('after');
                       setEpochProgress(100);
                       setShowHeatmap(true);
+                      setShowVectors(true);
+                      setShowContours(true);
+                      setShowMetroCorridor(true);
                       setShowWireframe(false);
                       handlePreset('isometric');
                     }}
@@ -942,15 +1218,16 @@ export const Urban3DModule: React.FC<Urban3DModuleProps> = ({ region }) => {
         </div>
       </div>
 
-      {/* Compact Scientific Legend Footnote */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 px-1">
-        <span>
-          Drag to orbit · Scroll to zoom · Click any building block to inspect interpolated subsidence rate.
-        </span>
-        <span className="font-mono text-[11px] text-slate-400">
-          Heatmap Scale: Emerald (Stable) &rarr; Cyan (Mild) &rarr; Amber (Moderate) &rarr; Crimson (Peak Subsidence Bowl)
-        </span>
-      </div>
+      {!embedded && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 px-1">
+          <span>
+            Drag to orbit · Scroll to zoom · Click any extruded building block to inspect interpolated subsidence rate.
+          </span>
+          <span className="font-mono text-[11px] text-slate-400">
+            3D Vectors &amp; Contour Rings: Emerald (Stable) &rarr; Cyan (Mild) &rarr; Amber (Moderate) &rarr; Crimson (Peak Bowl)
+          </span>
+        </div>
+      )}
     </div>
   );
 };

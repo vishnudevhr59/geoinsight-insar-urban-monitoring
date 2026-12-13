@@ -232,24 +232,47 @@ const BENGALURU_SEEDS: StationSeed[] = [
   { id: 'BLR-REF', name: 'Lalbagh Peninsular Gneiss Ref', district: 'Basavanagudi', lat: 12.9507, lng: 77.5848, landUse: 'Historic Core', velV: -0.3, sigma: 0.6, elevResidual: 0.2, risk: 'Stable', asset: 'Archean Peninsular Gneiss Outcrop (GNSS Ref)', mechanism: 'Stable Bedrock Reference', coh: 0.98, elev: 928, seasonal: 0.7, accel: 0.0, isRef: true },
 ];
 
-// 2. JOSHIMATH: Himalayan Slope Instability & Main Central Thrust Zone
+// 2. JOSHIMATH: Himalayan Slope Instability & Main Central Thrust Zone (IIRS-ISRO 9-Ward Profile)
 const JOSHIMATH_SEEDS: StationSeed[] = [
-  { id: 'JSM-01', name: 'Singhdhar Ward Crown Scarp', district: 'Singhdhar', lat: 30.5572, lng: 79.5618, landUse: 'Himalayan Slope', velV: -118.4, sigma: 2.4, elevResidual: 6.8, risk: 'Critical', asset: 'Singhdhar Residential Slope & Temple Sector', mechanism: 'Himalayan Slope & Thrust Fault', coh: 0.84, elev: 1945, seasonal: 11.2, accel: -6.4, anomalyFlag: 'Accelerating Subsidence' },
-  { id: 'JSM-02', name: 'Marwari JP Colony Seepage Toe', district: 'Marwari', lat: 30.5618, lng: 79.5664, landUse: 'Himalayan Slope', velV: -134.6, sigma: 2.6, elevResidual: 7.4, risk: 'Critical', asset: 'Marwari Subsurface Aquifer Outburst Zone', mechanism: 'Himalayan Slope & Thrust Fault', coh: 0.81, elev: 1780, seasonal: 12.8, accel: -7.2, anomalyFlag: 'Accelerating Subsidence' },
-  { id: 'JSM-03', name: 'Gandhinagar Lower Bench', district: 'Gandhinagar', lat: 30.5546, lng: 79.5655, landUse: 'Dense Urban', velV: -96.2, sigma: 2.1, elevResidual: 5.2, risk: 'Critical', asset: 'Gandhinagar Municipal Road & Retaining Wall', mechanism: 'Himalayan Slope & Thrust Fault', coh: 0.86, elev: 1862, seasonal: 9.6, accel: -4.8, anomalyFlag: 'Differential Gradient' },
-  { id: 'JSM-04', name: 'Manohar Bagh Cracked Terrace', district: 'Manohar Bagh', lat: 30.5528, lng: 79.5624, landUse: 'Residential', velV: -108.5, sigma: 2.3, elevResidual: 5.9, risk: 'Critical', asset: 'Manohar Bagh Masonry Slope Dwellings', mechanism: 'Himalayan Slope & Thrust Fault', coh: 0.85, elev: 1915, seasonal: 10.4, accel: -5.5, anomalyFlag: 'Accelerating Subsidence' },
-  { id: 'JSM-05', name: 'Ravigram Alaknanda Toe Bank', district: 'Ravigram', lat: 30.5594, lng: 79.5738, landUse: 'Himalayan Slope', velV: -84.7, sigma: 2.5, elevResidual: -6.1, risk: 'Critical', asset: 'Alaknanda Riverbank Toe Erosion Escarpment', mechanism: 'Himalayan Slope & Thrust Fault', coh: 0.78, elev: 1640, seasonal: 9.1, accel: -3.6 },
-  { id: 'JSM-06', name: 'NH-7 Badrinath Hairpin Bench', district: 'Lower Bazaar', lat: 30.5579, lng: 79.5692, landUse: 'Transit Corridor', velV: -76.3, sigma: 1.9, elevResidual: 4.5, risk: 'Critical', asset: 'NH-7 Strategic Himalayan Highway Corridor', mechanism: 'Himalayan Slope & Thrust Fault', coh: 0.88, elev: 1825, seasonal: 8.4, accel: -3.2, anomalyFlag: 'Differential Gradient' },
-  { id: 'JSM-07', name: 'Auli Ropeway Tower-1 Pad', district: 'Sunil Ward', lat: 30.5484, lng: 79.5648, landUse: 'Transit Corridor', velV: -54.8, sigma: 1.8, elevResidual: 4.8, risk: 'Moderate', asset: 'Joshimath–Auli Cable Car Foundation Tower', mechanism: 'Himalayan Slope & Thrust Fault', coh: 0.89, elev: 2040, seasonal: 6.7, accel: -1.9 },
-  { id: 'JSM-08', name: 'Sunil Upper Moraine Ridge', district: 'Sunil Ward', lat: 30.5442, lng: 79.5608, landUse: 'Himalayan Slope', velV: -41.2, sigma: 2.0, elevResidual: 3.4, risk: 'Moderate', asset: 'Glacial-Debris Upper Slope Sector', mechanism: 'Himalayan Slope & Thrust Fault', coh: 0.83, elev: 2150, seasonal: 5.8, accel: -1.4 },
-  { id: 'JSM-09', name: 'Narsingh Mandir Historic Core', district: 'Upper Bazaar', lat: 30.5561, lng: 79.5582, landUse: 'Historic Core', velV: -38.9, sigma: 1.6, elevResidual: 2.7, risk: 'Moderate', asset: 'Historic Town Center & Drainage Culverts', mechanism: 'Urban Construction & Tunneling Load', coh: 0.91, elev: 1968, seasonal: 5.1, accel: -1.1 },
-  { id: 'JSM-10', name: 'Vishnuprayag Confluence Shear', district: 'Vishnuprayag', lat: 30.5632, lng: 79.5795, landUse: 'Himalayan Slope', velV: -62.4, sigma: 2.7, elevResidual: -7.2, risk: 'Critical', asset: 'Main Central Thrust (MCT) River Confluence', mechanism: 'Himalayan Slope & Thrust Fault', coh: 0.72, elev: 1410, seasonal: 7.9, accel: -2.4 },
-  { id: 'JSM-11', name: 'Tapovan HRT Portal Margin', district: 'Tapovan', lat: 30.4932, lng: 79.6275, landUse: 'Transit Corridor', velV: -29.6, sigma: 2.2, elevResidual: 4.1, risk: 'Moderate', asset: 'Dhauliganga Valley Hydropower Corridor', mechanism: 'Urban Construction & Tunneling Load', coh: 0.79, elev: 1790, seasonal: 6.1, accel: -0.9 },
-  { id: 'JSM-12', name: 'Helang Forested Slope Fringe', district: 'Helang', lat: 30.5268, lng: 79.5124, landUse: 'Himalayan Slope', velV: -21.4, sigma: 2.9, elevResidual: -5.4, risk: 'Moderate', asset: 'NH-7 Bypass Slope Cut (High Vegetation)', mechanism: 'Himalayan Slope & Thrust Fault', coh: 0.62, elev: 1580, seasonal: 6.4, accel: -0.5, anomalyFlag: 'Low Coherence Warning' },
-  { id: 'JSM-REF', name: 'Pipalkoti Gneiss Bedrock Ref', district: 'Pipalkoti', lat: 30.4315, lng: 79.4285, landUse: 'Himalayan Slope', velV: -0.4, sigma: 0.8, elevResidual: 0.3, risk: 'Stable', asset: 'Competent Crystalline Bedrock Anchor', mechanism: 'Stable Bedrock Reference', coh: 0.96, elev: 1265, seasonal: 0.9, accel: 0.0, isRef: true },
+  { id: 'JSM-01', name: 'Pekamarwadi Ward Active Creep', district: 'Pekamarwadi', lat: 30.5582, lng: 79.5624, landUse: 'Himalayan Slope', velV: -68.5, sigma: 1.6, elevResidual: 5.4, risk: 'Critical', asset: 'Pekamarwadi Ward Residential Terrace (-53.6 mm/yr LOS)', mechanism: 'Himalayan Slope & Thrust Fault', coh: 0.87, elev: 1938, seasonal: 8.6, accel: -4.4, anomalyFlag: 'Accelerating Subsidence' },
+  { id: 'JSM-02', name: 'Marwari JP Colony Seepage Toe', district: 'Marwari', lat: 30.5618, lng: 79.5664, landUse: 'Himalayan Slope', velV: -112.4, sigma: 2.2, elevResidual: 7.1, risk: 'Critical', asset: 'Marwari Subsurface Aquifer Outburst Zone', mechanism: 'Himalayan Slope & Thrust Fault', coh: 0.82, elev: 1780, seasonal: 11.4, accel: -6.2, anomalyFlag: 'Accelerating Subsidence' },
+  { id: 'JSM-03', name: 'Gandhinagar Lower Bench', district: 'Gandhinagar', lat: 30.5546, lng: 79.5655, landUse: 'Dense Urban', velV: -58.4, sigma: 1.7, elevResidual: 4.8, risk: 'Critical', asset: 'Gandhinagar Municipal Road & Retaining Wall', mechanism: 'Himalayan Slope & Thrust Fault', coh: 0.88, elev: 1862, seasonal: 7.4, accel: -3.5, anomalyFlag: 'Differential Gradient' },
+  { id: 'JSM-04', name: 'Singhdhar Crown Scarp', district: 'Singhdhar', lat: 30.5572, lng: 79.5618, landUse: 'Himalayan Slope', velV: -74.2, sigma: 1.9, elevResidual: 6.2, risk: 'Critical', asset: 'Singhdhar Residential Slope & Temple Sector', mechanism: 'Himalayan Slope & Thrust Fault', coh: 0.85, elev: 1945, seasonal: 9.2, accel: -4.8, anomalyFlag: 'Accelerating Subsidence' },
+  { id: 'JSM-05', name: 'Manohar Bagh Cracked Terrace', district: 'Manohar Bagh', lat: 30.5528, lng: 79.5624, landUse: 'Residential', velV: -64.5, sigma: 1.8, elevResidual: 5.1, risk: 'Critical', asset: 'Manohar Bagh Masonry Slope Dwellings', mechanism: 'Himalayan Slope & Thrust Fault', coh: 0.86, elev: 1915, seasonal: 8.2, accel: -3.9, anomalyFlag: 'Accelerating Subsidence' },
+  { id: 'JSM-06', name: 'NH-7 Badrinath Hairpin Bench', district: 'Lower Bazaar', lat: 30.5579, lng: 79.5692, landUse: 'Transit Corridor', velV: -52.6, sigma: 1.5, elevResidual: 4.3, risk: 'Critical', asset: 'NH-7 Strategic Himalayan Highway Corridor', mechanism: 'Himalayan Slope & Thrust Fault', coh: 0.89, elev: 1825, seasonal: 6.8, accel: -2.6, anomalyFlag: 'Differential Gradient' },
+  { id: 'JSM-07', name: 'Sunil Ward — Auli Ropeway Pad', district: 'Sunil', lat: 30.5484, lng: 79.5648, landUse: 'Transit Corridor', velV: -41.8, sigma: 1.5, elevResidual: 4.1, risk: 'Moderate', asset: 'Joshimath–Auli Cable Car Foundation Tower', mechanism: 'Himalayan Slope & Thrust Fault', coh: 0.9, elev: 2040, seasonal: 5.7, accel: -1.7 },
+  { id: 'JSM-08', name: 'Ravigram Alaknanda Toe Bank', district: 'Ravigram', lat: 30.5594, lng: 79.5738, landUse: 'Himalayan Slope', velV: -61.2, sigma: 2.1, elevResidual: -5.4, risk: 'Critical', asset: 'Alaknanda Riverbank Toe Erosion Escarpment', mechanism: 'Himalayan Slope & Thrust Fault', coh: 0.79, elev: 1640, seasonal: 7.9, accel: -2.9 },
+  { id: 'JSM-09', name: 'Narsingh Mandir Upper Bazaar', district: 'Upper Bazaar', lat: 30.5561, lng: 79.5582, landUse: 'Historic Core', velV: -31.4, sigma: 1.4, elevResidual: 2.5, risk: 'Moderate', asset: 'Historic Town Center & Drainage Culverts', mechanism: 'Urban Construction & Tunneling Load', coh: 0.92, elev: 1968, seasonal: 4.5, accel: -1.0 },
+  { id: 'JSM-10', name: 'Vishnuprayag Confluence Shear', district: 'Vishnuprayag', lat: 30.5632, lng: 79.5795, landUse: 'Himalayan Slope', velV: -49.2, sigma: 2.3, elevResidual: -6.4, risk: 'Critical', asset: 'Main Central Thrust (MCT) River Confluence', mechanism: 'Himalayan Slope & Thrust Fault', coh: 0.74, elev: 1410, seasonal: 6.8, accel: -2.1 },
+  { id: 'JSM-REF', name: 'Pipalkoti Gneiss Bedrock Ref', district: 'Pipalkoti', lat: 30.4315, lng: 79.4285, landUse: 'Himalayan Slope', velV: -0.4, sigma: 0.7, elevResidual: 0.2, risk: 'Stable', asset: 'Competent Crystalline Bedrock Anchor', mechanism: 'Stable Bedrock Reference', coh: 0.97, elev: 1265, seasonal: 0.8, accel: 0.0, isRef: true },
 ];
 
-// 3. MUMBAI: Coastal Subsidence & Reclaimed Marine Clay Consolidation
+// 3. NAGAPATTINAM & BRAHMAPUTRA FLOODPLAIN: NISAR S-Band L2-GCOV Hybrid Polarimetric M-Delta
+const FLOODPLAIN_SEEDS: StationSeed[] = [
+  { id: 'NGB-01', name: 'Nagapattinam Fishing Harbour Quay', district: 'Nagapattinam', lat: 10.7615, lng: 79.8482, landUse: 'Coastal Fill', velV: -16.4, sigma: 1.2, elevResidual: 1.8, risk: 'Critical', asset: 'Even-Bounce Urban Quay & Breakwater (M-Delta: 62% Even)', mechanism: 'Coastal Landfill Consolidation', coh: 0.92, elev: 2.4, seasonal: 5.4, accel: -0.8, anomalyFlag: 'Differential Gradient' },
+  { id: 'NGB-02', name: 'Cauvery Delta Alluvial Embankment', district: 'Velankanni', lat: 10.7285, lng: 79.8394, landUse: 'Coastal Fill', velV: -14.2, sigma: 1.4, elevResidual: -1.6, risk: 'Moderate', asset: 'Deltaic Flood Levee & Estuarine Silt (M-Delta: 54% Odd)', mechanism: 'Coastal Landfill Consolidation', coh: 0.84, elev: 1.9, seasonal: 6.8, accel: -0.5 },
+  { id: 'NGB-03', name: 'Karaikal Port Reclaimed Berth', district: 'Karaikal', lat: 10.8322, lng: 79.8524, landUse: 'Industrial', velV: -19.8, sigma: 1.3, elevResidual: 2.6, risk: 'Critical', asset: 'Container Terminal Berth (M-Delta: 68% Double-Bounce)', mechanism: 'Coastal Landfill Consolidation', coh: 0.93, elev: 3.1, seasonal: 4.2, accel: -1.1, anomalyFlag: 'Accelerating Subsidence' },
+  { id: 'NGB-04', name: 'Brahmaputra Majuli Floodplain Tie', district: 'Floodplain Benchmark', lat: 10.7945, lng: 79.8112, landUse: 'Coastal Fill', velV: -22.6, sigma: 1.9, elevResidual: -2.9, risk: 'Critical', asset: 'NISAR S-Band L2-GCOV Canopy/Flood Zone (M-Delta: 58% Volume)', mechanism: 'Groundwater Extraction', coh: 0.72, elev: 2.2, seasonal: 9.8, accel: -1.3, anomalyFlag: 'Low Coherence Warning' },
+  { id: 'NGB-05', name: 'Vedaranyam Swamp Mangrove Fringe', district: 'South Delta', lat: 10.7082, lng: 79.8265, landUse: 'Coastal Fill', velV: -11.5, sigma: 2.1, elevResidual: -2.4, risk: 'Moderate', asset: 'Mangrove Volume Scattering Sector (M-Delta: 66% Volume)', mechanism: 'Coastal Landfill Consolidation', coh: 0.63, elev: 1.4, seasonal: 8.1, accel: -0.4, anomalyFlag: 'Low Coherence Warning' },
+  { id: 'NGB-06', name: 'Nagore Coastal Rail Bridge', district: 'Nagore', lat: 10.8124, lng: 79.8415, landUse: 'Transit Corridor', velV: -12.9, sigma: 1.1, elevResidual: 2.1, risk: 'Moderate', asset: 'Steel Girder Railway Viaduct (M-Delta: 74% Even-Bounce)', mechanism: 'Urban Construction & Tunneling Load', coh: 0.94, elev: 3.8, seasonal: 3.6, accel: -0.3 },
+  { id: 'NGB-07', name: 'Tiruvarur Irrigated Paddy Terrace', district: 'Inland Delta', lat: 10.7712, lng: 79.7765, landUse: 'Residential', velV: -9.8, sigma: 1.6, elevResidual: -1.1, risk: 'Moderate', asset: 'Seasonal Surface-Water Odd-Bounce Basin (M-Delta: 61% Odd)', mechanism: 'Groundwater Extraction', coh: 0.78, elev: 4.5, seasonal: 7.9, accel: -0.2 },
+  { id: 'NGB-REF', name: 'Thanjavur Laterite Upland Ref', district: 'Upland Margin', lat: 10.7885, lng: 79.7425, landUse: 'Historic Core', velV: -0.3, sigma: 0.6, elevResidual: 0.2, risk: 'Stable', asset: 'Stable Crystalline-Laterite Calibration Corner Reflector', mechanism: 'Stable Bedrock Reference', coh: 0.97, elev: 12.4, seasonal: 0.9, accel: 0.0, isRef: true },
+];
+
+// 4. JHARIA COALFIELD (23.75°N, 86.42°E): Underground Mining Subsidence Bowl
+const JHARIA_SEEDS: StationSeed[] = [
+  { id: 'JHR-01', name: 'Bastacolla Seam-IX Goaf Core', district: 'Bastacolla', lat: 23.7624, lng: 86.4185, landUse: 'Industrial', velV: -48.6, sigma: 1.8, elevResidual: -5.2, risk: 'Critical', asset: 'Underground Bord-and-Pillar Collapse Bowl', mechanism: 'Urban Construction & Tunneling Load', coh: 0.84, elev: 214, seasonal: 4.2, accel: -3.2, anomalyFlag: 'Accelerating Subsidence' },
+  { id: 'JHR-02', name: 'Jharia Bazar Coal-Fire Trough', district: 'Jharia Town', lat: 23.7426, lng: 86.4148, landUse: 'Dense Urban', velV: -41.2, sigma: 1.6, elevResidual: -4.1, risk: 'Critical', asset: 'Jharia Urban Market & Thermal Fissure Zone', mechanism: 'Urban Construction & Tunneling Load', coh: 0.88, elev: 208, seasonal: 3.8, accel: -2.6, anomalyFlag: 'Accelerating Subsidence' },
+  { id: 'JHR-03', name: 'Lodna–Tisra Opencast Rim', district: 'Lodna', lat: 23.7284, lng: 86.4325, landUse: 'Industrial', velV: -36.8, sigma: 1.7, elevResidual: -3.9, risk: 'Critical', asset: 'BCCL Mining Haul Road & Seam-X Bench', mechanism: 'Urban Construction & Tunneling Load', coh: 0.85, elev: 202, seasonal: 4.1, accel: -2.1, anomalyFlag: 'Differential Gradient' },
+  { id: 'JHR-04', name: 'Kusunda–Alkusa Rail Siding', district: 'Kusunda', lat: 23.7765, lng: 86.3982, landUse: 'Transit Corridor', velV: -31.5, sigma: 1.4, elevResidual: 3.2, risk: 'Critical', asset: 'Dhanbad–Chandrapura Rail Corridor Margin', mechanism: 'Urban Construction & Tunneling Load', coh: 0.91, elev: 221, seasonal: 3.1, accel: -1.5, anomalyFlag: 'Differential Gradient' },
+  { id: 'JHR-05', name: 'Kujama–Bhowra Subsurface Cavity', district: 'Bhowra', lat: 23.7042, lng: 86.4192, landUse: 'Industrial', velV: -27.4, sigma: 1.6, elevResidual: -3.2, risk: 'Moderate', asset: 'De-pillared Coal Seam Overburden', mechanism: 'Urban Construction & Tunneling Load', coh: 0.83, elev: 194, seasonal: 4.4, accel: -1.2 },
+  { id: 'JHR-06', name: 'Putki–Balihari Deep Shaft', district: 'Putki', lat: 23.7558, lng: 86.3642, landUse: 'Industrial', velV: -22.9, sigma: 1.5, elevResidual: 2.4, risk: 'Moderate', asset: 'Deep Longwall Extraction Panel', mechanism: 'Urban Construction & Tunneling Load', coh: 0.87, elev: 218, seasonal: 3.4, accel: -0.8 },
+  { id: 'JHR-07', name: 'Dhanbad Outer Bypass Viaduct', district: 'Dhanbad South', lat: 23.7885, lng: 86.4354, landUse: 'Transit Corridor', velV: -11.4, sigma: 1.2, elevResidual: 1.6, risk: 'Moderate', asset: 'NH-18 Arterial Bridge Abutment', mechanism: 'Groundwater Extraction', coh: 0.93, elev: 232, seasonal: 2.5, accel: -0.2 },
+  { id: 'JHR-08', name: 'Damodar River Overburden Dump', district: 'Sudamdih', lat: 23.6945, lng: 86.4485, landUse: 'Coastal Fill', velV: -19.2, sigma: 2.3, elevResidual: -4.5, risk: 'Moderate', asset: 'Unconsolidated Spoil Bank (Low Coherence)', mechanism: 'Coastal Landfill Consolidation', coh: 0.64, elev: 176, seasonal: 5.8, accel: -0.9, anomalyFlag: 'Low Coherence Warning' },
+  { id: 'JHR-REF', name: 'IIT (ISM) Dhanbad Granite Ref', district: 'Dhanbad North', lat: 23.8143, lng: 86.4412, landUse: 'Historic Core', velV: -0.2, sigma: 0.5, elevResidual: 0.1, risk: 'Stable', asset: 'Chotanagpur Granite Gneiss Reference Pillar', mechanism: 'Stable Bedrock Reference', coh: 0.98, elev: 248, seasonal: 0.6, accel: 0.0, isRef: true },
+];
+
+// 5. MUMBAI: Coastal Subsidence & Reclaimed Marine Clay Consolidation
 const MUMBAI_SEEDS: StationSeed[] = [
   { id: 'MUM-01', name: 'BKC Mithi River Reclaimed Fill', district: 'Bandra East', lat: 19.0653, lng: 72.8685, landUse: 'Dense Urban', velV: -24.6, sigma: 1.3, elevResidual: 4.8, risk: 'Critical', asset: 'BKC Financial Hub & Bullet Train Terminus', mechanism: 'Coastal Landfill Consolidation', coh: 0.93, elev: 4.2, seasonal: 4.8, accel: -1.4, anomalyFlag: 'Accelerating Subsidence' },
   { id: 'MUM-02', name: 'Navi Mumbai Airport Ulwe Fill', district: 'Panvel / Ulwe', lat: 18.9902, lng: 73.0695, landUse: 'Coastal Fill', velV: -34.2, sigma: 1.8, elevResidual: 3.1, risk: 'Critical', asset: 'NMIA Reclaimed Intertidal Runway Platform', mechanism: 'Coastal Landfill Consolidation', coh: 0.85, elev: 5.5, seasonal: 5.6, accel: -2.1, anomalyFlag: 'Accelerating Subsidence' },
@@ -266,7 +289,7 @@ const MUMBAI_SEEDS: StationSeed[] = [
   { id: 'MUM-REF', name: 'Malabar Hill Deccan Basalt Ref', district: 'Malabar Hill', lat: 18.9548, lng: 72.7985, landUse: 'Historic Core', velV: -0.2, sigma: 0.5, elevResidual: 0.1, risk: 'Stable', asset: 'Deccan Trap Basalt Outcrop (SOI Benchmark)', mechanism: 'Stable Bedrock Reference', coh: 0.98, elev: 52.0, seasonal: 0.6, accel: 0.0, isRef: true },
 ];
 
-// 4. International Benchmark: Jakarta Metropolitan Basin
+// 6. International Benchmark: Jakarta Metropolitan Basin
 const JAKARTA_SEEDS: StationSeed[] = [
   { id: 'JKT-01', name: 'Muara Baru Seawall', district: 'Penjaringan', lat: -6.1045, lng: 106.7985, landUse: 'Coastal Fill', velV: -114.6, sigma: 2.1, elevResidual: 3.8, risk: 'Critical', asset: 'North Jakarta Coastal Flood Defense Wall', mechanism: 'Groundwater Extraction', coh: 0.87, elev: 1.2, seasonal: 5.4, accel: -4.2, anomalyFlag: 'Accelerating Subsidence' },
   { id: 'JKT-02', name: 'Pluit Pumping Station', district: 'Penjaringan', lat: -6.1152, lng: 106.7912, landUse: 'Dense Urban', velV: -98.4, sigma: 1.9, elevResidual: 3.1, risk: 'Critical', asset: 'Pluit Polder Stormwater Pumping Complex', mechanism: 'Groundwater Extraction', coh: 0.91, elev: 1.8, seasonal: 4.8, accel: -2.6, anomalyFlag: 'Accelerating Subsidence' },
@@ -280,7 +303,7 @@ const JAKARTA_SEEDS: StationSeed[] = [
   { id: 'JKT-16', name: 'Depok Bedrock Reference', district: 'Jagakarsa', lat: -6.3185, lng: 106.8254, landUse: 'Residential', velV: -0.4, sigma: 0.6, elevResidual: 0.2, risk: 'Stable', asset: 'South Jakarta Stable Terrace Reference', mechanism: 'Stable Bedrock Reference', coh: 0.97, elev: 54.0, seasonal: 0.8, accel: 0.0, isRef: true },
 ];
 
-// 5. International Benchmark: Mexico City Lacustrine Basin
+// 7. International Benchmark: Mexico City Lacustrine Basin
 const MEXICO_CITY_SEEDS: StationSeed[] = [
   { id: 'MEX-01', name: 'AICM Terminal 2 Apron', district: 'Venustiano Carranza', lat: 19.4231, lng: -99.0764, landUse: 'Transit Corridor', velV: -178.5, sigma: 2.6, elevResidual: 4.5, risk: 'Critical', asset: 'International Airport Runways & Terminal', mechanism: 'Groundwater Extraction', coh: 0.89, elev: 2230, seasonal: 6.8, accel: -5.1, anomalyFlag: 'Accelerating Subsidence' },
   { id: 'MEX-02', name: 'Nezahualcoyotl Lakebed', district: 'Nezahualcoyotl', lat: 19.4024, lng: -99.0145, landUse: 'Dense Urban', velV: -194.2, sigma: 2.9, elevResidual: 3.9, risk: 'Critical', asset: 'Former Lake Texcoco Clay Aquitard', mechanism: 'Groundwater Extraction', coh: 0.86, elev: 2228, seasonal: 7.4, accel: -4.8, anomalyFlag: 'Accelerating Subsidence' },
@@ -398,17 +421,17 @@ export const INITIAL_REGIONS: RegionDataset[] = [
     hotspots: [
       {
         id: 'HS-JSM-1',
-        name: 'Marwari JP Colony–Singhdhar Active Subsidence Sector',
-        lat: 30.5595,
+        name: 'Pekamarwadi–Marwari Active Landslide Creep Sector',
+        lat: 30.5592,
         lng: 79.5641,
         radiusMeters: 950,
-        maxVelocityMmYr: -134.6,
-        maxCumulativeMm: -568.4,
+        maxVelocityMmYr: -53.6,
+        maxCumulativeMm: -214.4,
         affectedAreaKm2: 2.8,
         priority: 'High Priority',
         infrastructureRisk: 'Critical',
         geophysicalContext:
-          'High-gradient slope displacement amplified by subsurface aquifer seepage outburst, steep glacial moraine surcharge, and lack of lined municipal drainage.',
+          'IIRS-ISRO 9-ward monitored zone exhibiting -53.6 mm/yr LOS downslope creep in Pekamarwadi amplified by subsurface aquifer seepage and glacial moraine surcharge.',
         correlatedStationIds: ['JSM-01', 'JSM-02', 'JSM-04'],
       },
       {
@@ -417,29 +440,149 @@ export const INITIAL_REGIONS: RegionDataset[] = [
         lat: 30.5572,
         lng: 79.5695,
         radiusMeters: 1150,
-        maxVelocityMmYr: -96.2,
-        maxCumulativeMm: -402.1,
+        maxVelocityMmYr: -45.7,
+        maxCumulativeMm: -182.8,
         affectedAreaKm2: 4.1,
         priority: 'High Priority',
         infrastructureRisk: 'Critical',
         geophysicalContext:
           'Active basal undercutting by the Alaknanda–Dhauliganga confluence destabilizing lower town retaining structures and the NH-7 Badrinath highway bench.',
-        correlatedStationIds: ['JSM-03', 'JSM-05', 'JSM-06', 'JSM-10'],
+        correlatedStationIds: ['JSM-03', 'JSM-08', 'JSM-06', 'JSM-10'],
       },
       {
         id: 'HS-JSM-3',
         name: 'Sunil–Auli Ropeway Upper Moraine Bench',
-        lat: 30.5463,
-        lng: 79.5628,
+        lat: 30.5484,
+        lng: 79.5648,
         radiusMeters: 900,
-        maxVelocityMmYr: -54.8,
-        maxCumulativeMm: -224.5,
+        maxVelocityMmYr: -32.7,
+        maxCumulativeMm: -130.8,
         affectedAreaKm2: 2.5,
         priority: 'Elevated',
         infrastructureRisk: 'Moderate',
         geophysicalContext:
           'Monsoon pore-pressure infiltration accelerating creep across loose colluvial boulders above the upper town margin.',
-        correlatedStationIds: ['JSM-07', 'JSM-08', 'JSM-09'],
+        correlatedStationIds: ['JSM-07', 'JSM-09'],
+      },
+    ],
+  },
+  {
+    id: 'nagapattinam-brahmaputra-floodplain',
+    name: 'Nagapattinam & Brahmaputra Floodplain (NISAR S-Band)',
+    city: 'Nagapattinam',
+    country: 'India',
+    provenance: 'demonstration',
+    defaultMissionId: 'nisar-s',
+    satelliteSource: 'NISAR S-Band (L2-GCOV Hybrid Pol M-Delta, λ = 9.37 cm)',
+    orbitTrack: 'Ascending Track 091 / Frame 024 (Compact Pol RH/RV)',
+    incidenceAngleDeg: 35.5,
+    wavelengthCm: 9.37,
+    center: [10.772, 79.825],
+    defaultZoom: 12,
+    monitoredAreaKm2: 428.0,
+    monitoringStart: EPOCH_DATES[0],
+    monitoringEnd: EPOCH_DATES[EPOCH_DATES.length - 1],
+    epochCount: EPOCH_DATES.length,
+    interferogramCount: 57,
+    processingStatus: 'Demonstration Baseline',
+    fileName: 'NISAR_S2_PR_GCOV_091_024_nagapattinam_mdelta_demo.h5',
+    fileFormat: 'HDF5 / NISAR L2-GCOV + SAC MIDAS M-Delta Schema (Demonstration)',
+    fileSizeMb: 386.4,
+    geologicalSummary:
+      'Alluvial coastal delta and braided floodplain benchmark processed with NISAR S-Band L2-GCOV hybrid polarimetric (RH/RV) M-Delta decomposition separating even-bounce urban quays (31.4%), volume-bounce flooded canopy (42.8%), and odd-bounce water/paddy surfaces (25.8%).',
+    referencePointId: 'NGB-REF',
+    points: createPoints(FLOODPLAIN_SEEDS, 35.5, 44),
+    interferograms: buildInterferogramNetwork(44, 0.84),
+    hotspots: [
+      {
+        id: 'HS-NGB-1',
+        name: 'Karaikal Port & Nagapattinam Even-Bounce Quay Bowl',
+        lat: 10.805,
+        lng: 79.849,
+        radiusMeters: 2800,
+        maxVelocityMmYr: -19.8,
+        maxCumulativeMm: -79.2,
+        affectedAreaKm2: 24.6,
+        priority: 'High Priority',
+        infrastructureRisk: 'Critical',
+        geophysicalContext:
+          'Strong double-bounce corner reflectors on reclaimed port quays showing Holocene marine clay consolidation.',
+        correlatedStationIds: ['NGB-01', 'NGB-03', 'NGB-06'],
+      },
+      {
+        id: 'HS-NGB-2',
+        name: 'Brahmaputra–Cauvery Volume-Bounce Floodplain Belt',
+        lat: 10.7945,
+        lng: 79.8112,
+        radiusMeters: 2600,
+        maxVelocityMmYr: -22.6,
+        maxCumulativeMm: -90.4,
+        affectedAreaKm2: 21.2,
+        priority: 'High Priority',
+        infrastructureRisk: 'Critical',
+        geophysicalContext:
+          'High monsoon inundation volume scattering (58% M-Delta volume component) with seasonal alluvial compaction.',
+        correlatedStationIds: ['NGB-04', 'NGB-05', 'NGB-02'],
+      },
+    ],
+  },
+  {
+    id: 'jharia-coalfield',
+    name: 'Jharia Coalfield Underground Mining Bowl',
+    city: 'Jharia',
+    country: 'India',
+    provenance: 'demonstration',
+    defaultMissionId: 'nisar-l',
+    satelliteSource: 'NISAR L-Band & EOS-04 C-Band (λ = 23.84 cm / 5.60 cm)',
+    orbitTrack: 'Descending Track 077 / Frame 073 (L-Band SBAS)',
+    incidenceAngleDeg: 36.0,
+    wavelengthCm: 23.84,
+    center: [23.75, 86.42],
+    defaultZoom: 12,
+    monitoredAreaKm2: 342.5,
+    monitoringStart: EPOCH_DATES[0],
+    monitoringEnd: EPOCH_DATES[EPOCH_DATES.length - 1],
+    epochCount: EPOCH_DATES.length,
+    interferogramCount: 57,
+    processingStatus: 'Demonstration Baseline',
+    fileName: 'jharia_coalfield_nisar_lband_mining_demo.h5',
+    fileFormat: 'HDF5 / MintPy L-Band Mining Subsidence Schema (Demonstration)',
+    fileSizeMb: 418.0,
+    geologicalSummary:
+      'Gondwana Barakar Formation coal-bearing sandstone/shale strata undergoing rapid localized subsidence bowls over underground bord-and-pillar goaf collapses, coal-seam fires, and longwall de-pillaring panels.',
+    referencePointId: 'JHR-REF',
+    points: createPoints(JHARIA_SEEDS, 36.0, 55),
+    interferograms: buildInterferogramNetwork(55, 0.87),
+    hotspots: [
+      {
+        id: 'HS-JHR-1',
+        name: 'Bastacolla–Jharia Bazar Seam-IX Collapse Bowl',
+        lat: 23.754,
+        lng: 86.4165,
+        radiusMeters: 2400,
+        maxVelocityMmYr: -48.6,
+        maxCumulativeMm: -194.4,
+        affectedAreaKm2: 18.1,
+        priority: 'High Priority',
+        infrastructureRisk: 'Critical',
+        geophysicalContext:
+          'Steep localized mining subsidence funnel over de-pillared Seam-IX goaf and active subsurface coal-fire thermal contraction.',
+        correlatedStationIds: ['JHR-01', 'JHR-02', 'JHR-04'],
+      },
+      {
+        id: 'HS-JHR-2',
+        name: 'Lodna–Tisra–Bhowra Longwall Extraction Trough',
+        lat: 23.719,
+        lng: 86.428,
+        radiusMeters: 2200,
+        maxVelocityMmYr: -36.8,
+        maxCumulativeMm: -147.2,
+        affectedAreaKm2: 15.2,
+        priority: 'High Priority',
+        infrastructureRisk: 'Critical',
+        geophysicalContext:
+          'Progressive overburden settlement along Seam-X extraction benches adjacent to haul roads and rail sidings.',
+        correlatedStationIds: ['JHR-03', 'JHR-05', 'JHR-08'],
       },
     ],
   },
