@@ -1282,7 +1282,7 @@ export const SatelliteMapModule: React.FC<SatelliteMapModuleProps> = ({
     EOS05_TRIGGER_SUMMARIES[activeRegion.id] ?? EOS05_TRIGGER_SUMMARIES['bengaluru-metro-aquifer'];
 
   return (
-    <div className="relative h-[calc(100vh-5.2rem)] min-h-[680px] w-full overflow-hidden rounded-xl border border-[#1B2E4B] bg-[#050914]">
+    <div className="relative isolate h-[calc(100vh-5.2rem)] min-h-[680px] w-full overflow-hidden rounded-xl border border-[#1B2E4B] bg-[#050914]">
       {/* 100% Native High-DPI HTML5 Geospatial InSAR & 3D Isometric Canvas */}
       <div ref={viewportRef} className="relative h-full w-full select-none">
         <canvas
@@ -1303,7 +1303,7 @@ export const SatelliteMapModule: React.FC<SatelliteMapModuleProps> = ({
               e.stopPropagation();
               isDraggingSwipeRef.current = true;
             }}
-            className="pointer-events-auto absolute inset-y-0 z-[350] -ml-[1px] w-[2px] bg-cyan-300 shadow-[0_0_18px_rgba(34,211,238,0.85)] cursor-ew-resize"
+            className="pointer-events-auto absolute inset-y-0 z-10 -ml-[1px] w-[2px] bg-cyan-300 shadow-[0_0_18px_rgba(34,211,238,0.85)] cursor-ew-resize"
           >
             <div className="pointer-events-none absolute top-36 right-3 whitespace-nowrap rounded-md border border-cyan-400/50 bg-[#050914]/92 px-2 py-1 font-mono text-[10px] font-semibold text-cyan-200">
               ◄ {SWIPE_LAYER_LABELS[swipeLeftLayer]}
@@ -1328,7 +1328,7 @@ export const SatelliteMapModule: React.FC<SatelliteMapModuleProps> = ({
       </div>
 
       {/* TOP-LEFT FLOATING HUD: 4 Indian Study Sites + Fleet + Swipe/Coherence + MintPy Stepper */}
-      <div className="pointer-events-auto absolute top-3 left-3 z-[400] flex max-w-[calc(100%-25rem)] flex-col gap-1.5">
+      <div className="pointer-events-auto absolute top-3 left-3 z-20 flex max-w-[calc(100%-25rem)] flex-col gap-1.5">
         {/* Row 1: 4 Indian Study Corridors + Indian EO Fleet Quick Switcher */}
         <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#22385A] bg-[#050914]/92 p-1.5 shadow-xl">
           {SITE_PRESETS.map((preset) => {
@@ -1563,7 +1563,7 @@ export const SatelliteMapModule: React.FC<SatelliteMapModuleProps> = ({
       </div>
 
       {/* TOP-RIGHT FLOATING ACTION HUD: 2D / 3D Isometric Toggle + ISRO EO Hub + V&V Suite + AI Analyst + Zoom */}
-      <div className="pointer-events-auto absolute top-3 right-3 z-[400] flex flex-col items-end gap-2">
+      <div className="pointer-events-auto absolute top-3 right-3 z-20 flex flex-col items-end gap-2">
         <div className="flex flex-wrap items-center justify-end gap-1.5">
           <button
             type="button"
@@ -1645,7 +1645,7 @@ export const SatelliteMapModule: React.FC<SatelliteMapModuleProps> = ({
       </div>
 
       {/* BOTTOM-LEFT FLOATING HUD: EOS-05 Rapid Trigger + SAC MIDAS C3/T3 & M-Delta + Scale + Crosshair Telemetry */}
-      <div className="pointer-events-none absolute bottom-3 left-3 z-[400] flex max-w-[395px] flex-col gap-2">
+      <div className="pointer-events-none absolute bottom-3 left-3 z-20 flex max-w-[395px] flex-col gap-2">
         {activeMission.id === 'eos05-geo' && (
           <div className="pointer-events-auto rounded-xl border border-amber-400/55 bg-[#050914]/94 p-3 shadow-xl space-y-1">
             <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
@@ -1745,7 +1745,7 @@ export const SatelliteMapModule: React.FC<SatelliteMapModuleProps> = ({
       </div>
 
       {/* BOTTOM-RIGHT LIVE GEOPHYSICAL ANALYTICS DOCK (LOS + RMS vs 3xMAD + 1/v + GNSS CORS) */}
-      <div className="pointer-events-auto absolute bottom-3 right-3 z-[400] w-[460px] max-w-[calc(100%-1.5rem)] rounded-xl border border-[#22385A] bg-[#050914]/94 shadow-2xl">
+      <div className="pointer-events-auto absolute bottom-3 right-3 z-20 w-[460px] max-w-[calc(100%-1.5rem)] rounded-xl border border-[#22385A] bg-[#050914]/94 shadow-2xl">
         <div className="flex items-center justify-between gap-2 border-b border-[#182944] px-3.5 py-2">
           <div className="min-w-0">
             <div className="flex items-center gap-2 font-mono text-[10.5px]">

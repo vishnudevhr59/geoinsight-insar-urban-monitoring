@@ -232,13 +232,13 @@ export const OrbitalSplashScreen: React.FC<OrbitalSplashScreenProps> = ({
       animate={{ opacity: 1 }}
       exit={{ opacity: 0, scale: 1.02 }}
       transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
-      className="fixed inset-0 z-50 overflow-y-auto bg-[#050914] text-slate-100 select-none"
+      className="fixed inset-0 z-[1000] overflow-hidden bg-[#050914] text-slate-100 select-none"
       role="dialog"
       aria-modal="true"
       aria-label="GEOINSIGHT AI Orbital Mission Boot Screen"
     >
-      {/* Fixed Backdrop Layer: High-Res Orbital Artwork + Deep Space Navy Scrim */}
-      <div className="pointer-events-none fixed inset-0 z-0">
+      {/* Backdrop Layer: High-Res Orbital Artwork + Deep Space Navy Scrim */}
+      <div className="pointer-events-none absolute inset-0 z-0">
         <img
           src={SPLASH_ARTWORK_URL}
           alt="Orbital SAR satellite scanning terrain grid with interferometric phase fringes"
@@ -254,15 +254,16 @@ export const OrbitalSplashScreen: React.FC<OrbitalSplashScreenProps> = ({
         />
       </div>
 
-      {/* Fixed Procedural Canvas Layer */}
+      {/* Procedural Canvas Layer */}
       <canvas
         ref={canvasRef}
-        className="pointer-events-none fixed inset-0 z-[1] h-full w-full"
+        className="pointer-events-none absolute inset-0 z-[1] h-full w-full"
         aria-hidden="true"
       />
 
-      {/* Non-Overlapping Responsive Flex Column Shell */}
-      <div className="relative z-10 flex min-h-full w-full flex-col justify-between gap-6 px-5 py-4 sm:px-10 sm:py-6">
+      {/* Non-Overlapping Responsive Scrollable Shell */}
+      <div className="relative z-10 h-full w-full overflow-y-auto">
+        <div className="flex min-h-full w-full flex-col justify-between gap-6 px-5 py-4 sm:px-10 sm:py-6">
         {/* Top Orbital Header */}
         <header className="flex w-full items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-2 min-w-0 font-mono text-[11px] tracking-wider text-slate-300/90">
@@ -407,6 +408,7 @@ export const OrbitalSplashScreen: React.FC<OrbitalSplashScreenProps> = ({
             Non-predictive scientific monitoring workbench · Click top-left logo to replay intro
           </span>
         </footer>
+        </div>
       </div>
     </motion.div>
   );
